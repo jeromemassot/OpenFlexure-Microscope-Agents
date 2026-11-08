@@ -363,9 +363,11 @@ _latest_self_test: Optional[Dict[str, Any]] = None
 @app.get("/api/microscope/self-test")
 async def get_self_test_status():
     """Get the status of the microscope readiness check for this session."""
+    from openflexure_agent.client.readiness import get_latest_readiness_result
+    latest = get_latest_readiness_result() or _latest_self_test
     return {
-        "has_run": _latest_self_test is not None,
-        "latest": _latest_self_test,
+        "has_run": latest is not None,
+        "latest": latest,
     }
 
 

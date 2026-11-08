@@ -30,6 +30,12 @@ async def test_ui_index(ui_client):
     resp = await ui_client.get("/")
     assert resp.status_code == 200
     assert "OpenFlexure Microscope AI Console" in resp.text
+    assert "Run Tests" in resp.text
+    assert "btn-run-tests-top" in resp.text
+    assert "Reset Chat" in resp.text
+    assert "readiness self-test" in resp.text
+    assert "self-test-fold-btn" in resp.text
+    assert "self-test-body" in resp.text
 
 
 @pytest.mark.asyncio

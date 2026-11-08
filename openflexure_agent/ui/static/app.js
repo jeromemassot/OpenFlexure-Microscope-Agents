@@ -9,6 +9,7 @@ let isPolling = true;
 let currentTheme = "system";
 let sessionSelfTestRun = false;
 let isSelfTesting = false;
+let currentSessionId = "session_" + Date.now();
 
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
@@ -335,11 +336,8 @@ async function refreshMicroscopeState(silent = false) {
         document.getElementById("sharpness-bar").style.width = pct + "%";
       }
 
-      // Trigger automatic readiness self-test on first connection in this session
-      if (!sessionSelfTestRun && !isSelfTesting) {
-        sessionSelfTestRun = true;
-        runMicroscopeSelfTest(true);
-      }
+      // Sync self-test status card if diagnostic routine has already been run
+      syncLatestSelfTestCard();
     } else {
       badge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800/90 border border-slate-700 text-slate-300";
       badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Microscope: Offline (Chat Enabled)</span>';
@@ -350,57 +348,99 @@ async function refreshMicroscopeState(silent = false) {
   }
 }
 
+function toggleReadinessFold(forceState) {
+  const body = document.getElementById("self-test-body");
+  const chevron = document.getElementById("self-test-chevron");
+  if (!body) return;
+
+  const willBeFolded = typeof forceState === "boolean" ? forceState : !body.classList.contains("hidden");
+
+  if (willBeFolded) {
+    body.classList.add("hidden");
+    if (chevron) chevron.classList.remove("rotate-180");
+  } else {
+    body.classList.remove("hidden");
+    if (chevron) chevron.classList.add("rotate-180");
+  }
+}
+
+function renderSelfTestCard(data) {
+  if (!data) return;
+  const scoreBadge = document.getElementById("self-test-score");
+  const checklist = document.getElementById("self-test-checklist");
+  const summary = document.getElementById("self-test-summary");
+
+  if (scoreBadge) {
+    if (data.ready) {
+      scoreBadge.className = "text-[10px] bg-emerald-950/80 border border-emerald-700/50 text-emerald-300 px-2 py-0.5 rounded-full font-mono";
+      scoreBadge.textContent = `${data.score} Passed (${data.total_latency_ms}ms)`;
+    } else {
+      scoreBadge.className = "text-[10px] bg-rose-950/80 border border-rose-700/50 text-rose-300 px-2 py-0.5 rounded-full font-mono";
+      scoreBadge.textContent = `${data.score} Passed (Warnings)`;
+    }
+  }
+
+  if (summary) {
+    summary.innerHTML = `<span class="${data.ready ? 'text-emerald-400' : 'text-amber-400'} font-medium">✓ ${escapeHtml(data.message)}</span>`;
+  }
+
+  if (checklist && data.checks) {
+    checklist.innerHTML = data.checks
+      .map(
+        c => `
+        <div class="flex items-start space-x-1.5 leading-snug">
+          <span>${c.passed ? "✅" : "❌"}</span>
+          <span class="text-slate-200 font-semibold">${c.name}:</span>
+          <span class="text-slate-400">${escapeHtml(c.details)}</span>
+          <span class="text-slate-500 text-[10px]">(${c.latency_ms}ms)</span>
+        </div>
+      `
+      )
+      .join("");
+  }
+}
+
+async function syncLatestSelfTestCard() {
+  try {
+    const res = await fetch("/api/microscope/self-test");
+    const data = await res.json();
+    if (data.has_run && data.latest) {
+      renderSelfTestCard(data.latest);
+    }
+  } catch (err) {
+    // silent
+  }
+}
+
 async function runMicroscopeSelfTest(automatic = false) {
   if (isSelfTesting) return;
   isSelfTesting = true;
 
   const btn = document.getElementById("btn-self-test");
   const icon = document.getElementById("self-test-icon");
-  const card = document.getElementById("self-test-card");
   const scoreBadge = document.getElementById("self-test-score");
   const checklist = document.getElementById("self-test-checklist");
+  const summary = document.getElementById("self-test-summary");
 
   if (btn) btn.disabled = true;
   if (icon) icon.classList.add("animate-spin");
-  if (card) card.classList.remove("hidden");
+  toggleReadinessFold(false);
   if (scoreBadge) {
     scoreBadge.className = "text-[10px] bg-amber-950/80 border border-amber-700/50 text-amber-300 px-2 py-0.5 rounded-full font-mono animate-pulse";
-    scoreBadge.textContent = "Testing subsystems...";
+    scoreBadge.textContent = "Testing...";
+  }
+  if (summary) {
+    summary.innerHTML = `<span class="text-amber-400">⏳ Testing controller, camera, stage (±1000 steps), and optics...</span>`;
   }
   if (checklist) {
-    checklist.innerHTML = `
-      <div class="text-amber-400">⏳ Testing controller, camera, stage (±1000 steps), and optics...</div>
-    `;
+    checklist.innerHTML = "";
   }
 
   try {
     const res = await fetch("/api/microscope/self-test", { method: "POST" });
     const data = await res.json();
 
-    if (scoreBadge) {
-      if (data.ready) {
-        scoreBadge.className = "text-[10px] bg-emerald-950/80 border border-emerald-700/50 text-emerald-300 px-2 py-0.5 rounded-full font-mono";
-        scoreBadge.textContent = `${data.score} Passed (${data.total_latency_ms}ms)`;
-      } else {
-        scoreBadge.className = "text-[10px] bg-rose-950/80 border border-rose-700/50 text-rose-300 px-2 py-0.5 rounded-full font-mono";
-        scoreBadge.textContent = `${data.score} Passed (Warnings)`;
-      }
-    }
-
-    if (checklist && data.checks) {
-      checklist.innerHTML = data.checks
-        .map(
-          c => `
-          <div class="flex items-start space-x-1.5 leading-snug">
-            <span>${c.passed ? "✅" : "❌"}</span>
-            <span class="text-slate-200 font-semibold">${c.name}:</span>
-            <span class="text-slate-400">${escapeHtml(c.details)}</span>
-            <span class="text-slate-500 text-[10px]">(${c.latency_ms}ms)</span>
-          </div>
-        `
-        )
-        .join("");
-    }
+    renderSelfTestCard(data);
 
     // Append notification card in AI Operator Chat
     const messagesContainer = document.getElementById("chat-messages");
@@ -639,7 +679,15 @@ function sendQuickPrompt(promptText) {
   handleChatSubmit(new Event("submit"));
 }
 
+function triggerReadinessTestFromChat() {
+  const input = document.getElementById("chat-input");
+  if (!input) return;
+  input.value = "Please run the microscope self-test routine now and describe the tests status in detail.";
+  handleChatSubmit(new Event("submit"));
+}
+
 function clearChat() {
+  currentSessionId = "session_" + Date.now();
   const container = document.getElementById("chat-messages");
   container.innerHTML = `
     <div class="flex space-x-3">
@@ -648,7 +696,14 @@ function clearChat() {
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
         <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Operator</p>
-        <p class="text-slate-300">Chat reset. Ready for next instructions.</p>
+        <p class="text-slate-300">New session started. To verify that all microscope subsystems, camera stream, and stage actuators are ready, would you like me to run the readiness test routine?</p>
+        <div class="mt-3 flex items-center space-x-2">
+          <button type="button" onclick="triggerReadinessTestFromChat()" class="px-3 py-1.5 bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition">
+            <i data-lucide="play-circle" class="w-3.5 h-3.5 text-teal-400"></i>
+            <span>Run Tests</span>
+          </button>
+          <span class="text-[11px] text-slate-400">or click <strong>Run Tests</strong> above.</span>
+        </div>
       </div>
     </div>
   `;
@@ -703,6 +758,7 @@ async function handleChatSubmit(e) {
         message: message,
         model: currentModel,
         use_mcp: document.getElementById("agent-use-mcp").checked,
+        session_id: currentSessionId,
       }),
     });
     const data = await res.json();
@@ -731,7 +787,7 @@ async function handleChatSubmit(e) {
             <span class="text-[10px] text-slate-500 font-mono">${data.model_used || currentModel}</span>
           </div>
           ${toolCallsHtml}
-          <div class="text-slate-200 whitespace-pre-wrap">${escapeHtml(data.response)}</div>
+          <div class="text-slate-200 whitespace-pre-wrap">${formatMarkdown(data.response)}</div>
         </div>
       </div>
     `;
@@ -739,6 +795,7 @@ async function handleChatSubmit(e) {
     if (loadingEl) loadingEl.outerHTML = agentHtml;
     refreshMicroscopeState();
     refreshSnapshot();
+    syncLatestSelfTestCard();
   } catch (err) {
     const loadingEl = document.getElementById(loadingId);
     if (loadingEl) {
@@ -758,6 +815,14 @@ async function handleChatSubmit(e) {
     messagesContainer.scrollTop = messagesContainer.scrollHeight;
     if (window.lucide) window.lucide.createIcons();
   }
+}
+
+function formatMarkdown(text) {
+  if (!text) return "";
+  let formatted = escapeHtml(text);
+  formatted = formatted.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  formatted = formatted.replace(/`([^`]+)`/g, '<code class="bg-slate-950 px-1 py-0.5 rounded text-teal-300 font-mono text-[11px]">$1</code>');
+  return formatted;
 }
 
 function escapeHtml(text) {

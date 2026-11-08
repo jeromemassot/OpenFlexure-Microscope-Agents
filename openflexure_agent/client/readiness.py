@@ -1,10 +1,17 @@
 """Microscope readiness self-test and hardware diagnostic routine."""
 
 import time
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 if TYPE_CHECKING:
     from openflexure_agent.client.api_client import OpenFlexureClient
+
+_latest_readiness_result: Optional[Dict[str, Any]] = None
+
+
+def get_latest_readiness_result() -> Optional[Dict[str, Any]]:
+    """Get the most recent readiness self-test result."""
+    return _latest_readiness_result
 
 
 async def run_microscope_readiness_check(client: "OpenFlexureClient") -> Dict[str, Any]:
@@ -159,7 +166,7 @@ async def run_microscope_readiness_check(client: "OpenFlexureClient") -> Dict[st
     passed_count = sum(1 for c in checks if c["passed"])
     total_count = len(checks)
 
-    return {
+    res = {
         "ready": overall_ready,
         "score": f"{passed_count}/{total_count}",
         "timestamp": time.time(),
@@ -171,3 +178,6 @@ async def run_microscope_readiness_check(client: "OpenFlexureClient") -> Dict[st
             else "Microscope self-test encountered warnings or errors."
         ),
     }
+    global _latest_readiness_result
+    _latest_readiness_result = res
+    return res
