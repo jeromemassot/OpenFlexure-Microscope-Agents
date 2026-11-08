@@ -354,6 +354,33 @@ function refreshSnapshot() {
   }, 600);
 }
 
+let currentJogStep = 5000;
+
+function setJogStep(step) {
+  currentJogStep = step;
+  [100, 1000, 5000, 20000].forEach((s) => {
+    const btn = document.getElementById(`jog-step-${s}`);
+    if (btn) {
+      if (s === step) {
+        btn.className = "px-2 py-0.5 rounded-lg text-[10px] font-mono transition bg-teal-500/20 text-teal-300 border border-teal-500/30";
+      } else {
+        btn.className = "px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200";
+      }
+    }
+  });
+}
+
+async function jogDirection(dir) {
+  let dx = 0, dy = 0, dz = 0;
+  if (dir === "up") dy = currentJogStep;
+  else if (dir === "down") dy = -currentJogStep;
+  else if (dir === "left") dx = -currentJogStep;
+  else if (dir === "right") dx = currentJogStep;
+  else if (dir === "zup") dz = Math.max(10, Math.round(currentJogStep / 5));
+  else if (dir === "zdown") dz = -Math.max(10, Math.round(currentJogStep / 5));
+  await jogMove(dx, dy, dz);
+}
+
 async function jogMove(dx, dy, dz) {
   try {
     const res = await fetch("/api/microscope/action", {

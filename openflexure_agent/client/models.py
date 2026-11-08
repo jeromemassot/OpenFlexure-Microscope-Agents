@@ -1,6 +1,6 @@
 """Data models for OpenFlexure Microscope API v2.10.1."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -108,7 +108,10 @@ class ActionStatus(BaseModel):
 class AutofocusInput(BaseModel):
     """Simple autofocus routine arguments."""
 
-    dz: int = Field(default=50, description="Step size along Z axis during autofocus search")
+    dz: Union[List[int], int] = Field(
+        default=[-300, -200, -100, 0, 100, 200, 300],
+        description="List of relative Z positions or step size along Z axis during autofocus search",
+    )
 
 
 class FastAutofocusInput(BaseModel):

@@ -331,7 +331,7 @@ async def execute_quick_action(req: MicroscopeActionRequest):
                 "action_id": res.id,
             }
         elif req.action == "autofocus":
-            dz = req.params.get("dz", 50)
+            dz = req.params.get("dz", [-300, -200, -100, 0, 100, 200, 300])
             res = await client.autofocus.autofocus(dz=dz, wait=True)
             pos = await client.stage.get_position()
             return {

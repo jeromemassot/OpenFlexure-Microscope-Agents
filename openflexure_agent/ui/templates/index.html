@@ -234,24 +234,38 @@
 
         <!-- Manual Jog Controller -->
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm">
-          <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-3 flex items-center space-x-2">
-            <i data-lucide="gamepad-2" class="w-4 h-4 text-teal-400"></i>
-            <span>Manual Jog Controls</span>
-          </h3>
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center space-x-2">
+              <i data-lucide="gamepad-2" class="w-4 h-4 text-teal-400"></i>
+              <span>Manual Jog Controls</span>
+            </h3>
+            <span class="text-[10px] text-slate-500 font-mono">1k ≈ 0.12mm</span>
+          </div>
+
+          <!-- Step Size Selector -->
+          <div class="mb-3 flex items-center justify-between text-xs">
+            <span class="text-slate-400 font-medium">Step:</span>
+            <div class="flex space-x-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+              <button type="button" onclick="setJogStep(100)" id="jog-step-100" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">100 (12μm)</button>
+              <button type="button" onclick="setJogStep(1000)" id="jog-step-1000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">1k (0.1mm)</button>
+              <button type="button" onclick="setJogStep(5000)" id="jog-step-5000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition bg-teal-500/20 text-teal-300 border border-teal-500/30">5k (0.6mm)</button>
+              <button type="button" onclick="setJogStep(20000)" id="jog-step-20000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">20k (2.4mm)</button>
+            </div>
+          </div>
 
           <div class="flex flex-col items-center space-y-2">
-            <button onclick="jogMove(0, 100, 0)" class="jog-btn">▲ +Y</button>
+            <button onclick="jogDirection('up')" class="jog-btn">▲ +Y</button>
             <div class="flex space-x-2">
-              <button onclick="jogMove(-100, 0, 0)" class="jog-btn">◀ -X</button>
+              <button onclick="jogDirection('left')" class="jog-btn">◀ -X</button>
               <button onclick="quickAction('zero')" class="jog-btn bg-slate-800 text-amber-400 border-amber-500/30">Zero</button>
-              <button onclick="jogMove(100, 0, 0)" class="jog-btn">+X ▶</button>
+              <button onclick="jogDirection('right')" class="jog-btn">+X ▶</button>
             </div>
-            <button onclick="jogMove(0, -100, 0)" class="jog-btn">▼ -Y</button>
+            <button onclick="jogDirection('down')" class="jog-btn">▼ -Y</button>
           </div>
 
           <div class="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-slate-800">
-            <button onclick="jogMove(0, 0, 50)" class="jog-btn">Focus Up (+Z)</button>
-            <button onclick="jogMove(0, 0, -50)" class="jog-btn">Focus Down (-Z)</button>
+            <button onclick="jogDirection('zup')" class="jog-btn">Focus Up (+Z)</button>
+            <button onclick="jogDirection('zdown')" class="jog-btn">Focus Down (-Z)</button>
             <button onclick="quickAction('autofocus')" class="jog-btn bg-teal-950/60 text-teal-300 border-teal-500/40 col-span-2">🎯 Auto Focus</button>
           </div>
         </div>

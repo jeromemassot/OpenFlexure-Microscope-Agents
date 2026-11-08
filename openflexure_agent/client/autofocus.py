@@ -1,6 +1,6 @@
 """Autofocus client for OpenFlexure autofocus routines and sharpness analysis."""
 
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 from openflexure_agent.client.models import (
     ActionStatus,
     AutofocusInput,
@@ -23,12 +23,17 @@ class AutofocusClient:
 
     async def autofocus(
         self,
-        dz: int = 50,
+        dz: Union[List[int], int] = 50,
         wait: bool = True,
         timeout: Optional[float] = None,
     ) -> ActionStatus:
         """Run standard autofocus routine."""
-        payload = AutofocusInput(dz=dz).model_dump()
+        if isinstance(dz, (int, float)):
+            step = int(dz)
+            dz_val = list(range(-step * 3, step * 4, step))
+        else:
+            dz_val = dz
+        payload = AutofocusInput(dz=dz_val).model_dump()
         resp = await self._client.post(f"{self._prefix}/autofocus", json=payload)
         action = ActionStatus.model_validate(resp)
         if wait and action.status != "completed":
