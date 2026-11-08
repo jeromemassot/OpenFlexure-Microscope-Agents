@@ -1,0 +1,644 @@
+/**
+ * OpenFlexure Microscope AI Dashboard Frontend Logic
+ */
+
+let activeTab = "agent";
+let currentModel = "gemini-2.5-flash";
+let currentAuthMode = "studio";
+let isPolling = true;
+let currentTheme = "system";
+
+document.addEventListener("DOMContentLoaded", () => {
+  initTheme();
+  if (window.lucide) {
+    window.lucide.createIcons();
+  }
+  loadSettings();
+  loadMCPTools();
+  refreshMicroscopeState();
+  refreshMCPStatus();
+
+  // Background polling every 3 seconds for hardware state & MCP status
+  setInterval(() => {
+    if (isPolling) {
+      refreshMicroscopeState(true);
+      refreshMCPStatus(true);
+    }
+  }, 3000);
+});
+
+// --- Theme Management (Light, Dark, System) ---
+
+function initTheme() {
+  const saved = localStorage.getItem("openflexure_theme") || "system";
+  setTheme(saved, false);
+
+  // Listen to OS color scheme changes
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
+    if (currentTheme === "system") {
+      applyTheme(e.matches ? "dark" : "light");
+    }
+  });
+}
+
+function setTheme(theme, save = true) {
+  currentTheme = theme;
+  if (save) {
+    localStorage.setItem("openflexure_theme", theme);
+  }
+
+  let resolved = theme;
+  if (theme === "system") {
+    const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    resolved = isDark ? "dark" : "light";
+  }
+
+  applyTheme(resolved);
+  updateThemeUI(theme);
+}
+
+function applyTheme(theme) {
+  const html = document.documentElement;
+  if (theme === "light") {
+    html.classList.remove("dark");
+    html.classList.add("light");
+  } else {
+    html.classList.remove("light");
+    html.classList.add("dark");
+  }
+}
+
+function updateThemeUI(theme) {
+  ["light", "dark", "system"].forEach((t) => {
+    const btn = document.getElementById(`theme-btn-${t}`);
+    if (btn) {
+      if (t === theme) {
+        btn.classList.add("theme-btn-active");
+      } else {
+        btn.classList.remove("theme-btn-active");
+      }
+    }
+  });
+}
+
+// --- Tab Switching ---
+
+function switchTab(tabName) {
+  activeTab = tabName;
+  document.querySelectorAll(".tab-pane").forEach(el => {
+    el.classList.remove("active");
+    el.classList.add("hidden");
+  });
+  document.querySelectorAll(".tab-btn").forEach(el => {
+    el.classList.remove("border-teal-500", "text-teal-400");
+    el.classList.add("border-transparent", "text-slate-400");
+  });
+
+  const pane = document.getElementById(`tab-${tabName}`);
+  const btn = document.getElementById(`tab-btn-${tabName}`);
+  if (pane) {
+    pane.classList.remove("hidden");
+    pane.classList.add("active");
+  }
+  if (btn) {
+    btn.classList.add("border-teal-500", "text-teal-400");
+    btn.classList.remove("border-transparent", "text-slate-400");
+  }
+
+  if (tabName === "mcp") {
+    refreshMCPStatus();
+    loadMCPTools();
+  } else if (tabName === "agent") {
+    refreshMicroscopeState();
+  } else if (tabName === "settings") {
+    loadSettings();
+  }
+
+  if (window.lucide) window.lucide.createIcons();
+}
+
+// --- Settings & .env Setup ---
+
+async function loadSettings() {
+  try {
+    const res = await fetch("/api/env");
+    const data = await res.json();
+
+    document.getElementById("cfg-base-url").value = data.base_url || "http://microscope.local:5000";
+    document.getElementById("cfg-mock-mode").checked = !!data.mock_mode;
+    document.getElementById("cfg-api-key").value = data.google_api_key || "";
+
+    document.getElementById("cfg-use-vertex").checked = !!data.google_genai_use_vertexai;
+    document.getElementById("cfg-vertex-project").value = data.google_cloud_project || "";
+    document.getElementById("cfg-vertex-location").value = data.google_cloud_location || "us-central1";
+    document.getElementById("cfg-vertex-creds").value = data.google_application_credentials || "";
+
+    if (data.default_gemini_model) {
+      document.getElementById("cfg-default-model").value = data.default_gemini_model;
+      currentModel = data.default_gemini_model;
+      document.getElementById("agent-model-select").value = data.default_gemini_model;
+      updateModelBadge(data.default_gemini_model);
+    }
+
+    if (data.google_genai_use_vertexai) {
+      setAuthMode("vertex");
+    } else {
+      setAuthMode("studio");
+    }
+
+    // Automatically verify credentials on load
+    verifyCredentials(false);
+  } catch (err) {
+    console.error("Failed to load settings:", err);
+  }
+}
+
+function setAuthMode(mode) {
+  currentAuthMode = mode;
+  const studioBtn = document.getElementById("auth-mode-studio-btn");
+  const vertexBtn = document.getElementById("auth-mode-vertex-btn");
+  const studioSec = document.getElementById("section-studio");
+  const vertexSec = document.getElementById("section-vertex");
+
+  if (mode === "studio") {
+    studioBtn.className = "px-3 py-1 rounded-lg font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30 transition";
+    vertexBtn.className = "px-3 py-1 rounded-lg font-medium text-slate-400 hover:text-slate-200 transition";
+    studioSec.classList.remove("hidden");
+    vertexSec.classList.add("hidden");
+  } else {
+    vertexBtn.className = "px-3 py-1 rounded-lg font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30 transition";
+    studioBtn.className = "px-3 py-1 rounded-lg font-medium text-slate-400 hover:text-slate-200 transition";
+    studioSec.classList.add("hidden");
+    vertexSec.classList.remove("hidden");
+    document.getElementById("cfg-use-vertex").checked = true;
+  }
+}
+
+function togglePasswordVisibility(inputId) {
+  const input = document.getElementById(inputId);
+  if (input.type === "password") {
+    input.type = "text";
+  } else {
+    input.type = "password";
+  }
+}
+
+async function handleSettingsSave(e) {
+  e.preventDefault();
+  const btn = document.getElementById("save-settings-btn");
+  const toast = document.getElementById("save-settings-toast");
+  btn.disabled = true;
+
+  const payload = {
+    base_url: document.getElementById("cfg-base-url").value.trim(),
+    timeout_seconds: 10.0,
+    action_timeout_seconds: 120.0,
+    mock_mode: document.getElementById("cfg-mock-mode").checked,
+    google_api_key: document.getElementById("cfg-api-key").value.trim() || null,
+    google_genai_use_vertexai: document.getElementById("cfg-use-vertex").checked,
+    google_cloud_project: document.getElementById("cfg-vertex-project").value.trim() || null,
+    google_cloud_location: document.getElementById("cfg-vertex-location").value.trim() || "us-central1",
+    google_application_credentials: document.getElementById("cfg-vertex-creds").value.trim() || null,
+    default_gemini_model: document.getElementById("cfg-default-model").value,
+  };
+
+  try {
+    const res = await fetch("/api/env", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const result = await res.json();
+
+    toast.textContent = "✓ Settings successfully saved to .env!";
+    toast.classList.remove("hidden");
+    setTimeout(() => toast.classList.add("hidden"), 4000);
+
+    currentModel = payload.default_gemini_model;
+    document.getElementById("agent-model-select").value = currentModel;
+    updateModelBadge(currentModel);
+    refreshMicroscopeState();
+    verifyCredentials(false);
+  } catch (err) {
+    alert("Failed to save settings: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function verifyCredentials(manual = true) {
+  const resultSpan = document.getElementById("verify-creds-result");
+  const btn = document.getElementById("verify-creds-btn");
+  const credsBadge = document.getElementById("badge-creds");
+  const credsDot = document.getElementById("badge-creds-dot");
+  const credsText = document.getElementById("badge-creds-text");
+
+  if (manual && btn) {
+    btn.disabled = true;
+    if (resultSpan) resultSpan.innerHTML = '<span class="text-amber-400">Verifying Gemini API credentials...</span>';
+  }
+
+  const payload = {
+    google_api_key: document.getElementById("cfg-api-key") ? document.getElementById("cfg-api-key").value.trim() : null,
+    google_genai_use_vertexai: document.getElementById("cfg-use-vertex") ? document.getElementById("cfg-use-vertex").checked : false,
+    google_cloud_project: document.getElementById("cfg-vertex-project") ? document.getElementById("cfg-vertex-project").value.trim() : null,
+    google_cloud_location: document.getElementById("cfg-vertex-location") ? document.getElementById("cfg-vertex-location").value.trim() : "us-central1",
+    google_application_credentials: document.getElementById("cfg-vertex-creds") ? document.getElementById("cfg-vertex-creds").value.trim() : null,
+    model: currentModel || "gemini-2.5-flash",
+  };
+
+  try {
+    const res = await fetch("/api/env/verify-credentials", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+
+    if (data.valid) {
+      if (credsBadge && credsDot && credsText) {
+        credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-950/70 border border-emerald-700/60 text-emerald-300";
+        credsDot.className = "w-2 h-2 rounded-full bg-emerald-400";
+        credsText.textContent = "Gemini: Ready";
+      }
+      if (resultSpan) {
+        resultSpan.innerHTML = `<span class="text-emerald-400 font-medium">✓ ${escapeHtml(data.message)}</span>`;
+      }
+    } else {
+      if (credsBadge && credsDot && credsText) {
+        credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-950/60 border border-rose-800 text-rose-300";
+        credsDot.className = "w-2 h-2 rounded-full bg-rose-400";
+        credsText.textContent = "Gemini: Unverified";
+      }
+      if (resultSpan) {
+        resultSpan.innerHTML = `<span class="text-rose-400 font-medium">✕ ${escapeHtml(data.message || data.error || "Verification failed")}</span>`;
+      }
+    }
+    return data.valid;
+  } catch (err) {
+    if (credsBadge && credsDot && credsText) {
+      credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-950/60 border border-rose-800 text-rose-300";
+      credsDot.className = "w-2 h-2 rounded-full bg-rose-400";
+      credsText.textContent = "Gemini: Error";
+    }
+    if (resultSpan) {
+      resultSpan.innerHTML = `<span class="text-rose-400">✕ Error: ${escapeHtml(err.message)}</span>`;
+    }
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function testConnection() {
+  const resultSpan = document.getElementById("test-conn-result");
+  resultSpan.innerHTML = '<span class="text-amber-400">Pinging microscope...</span>';
+
+  try {
+    const res = await fetch("/api/env/test-connection", { method: "POST" });
+    const data = await res.json();
+
+    if (data.online) {
+      resultSpan.innerHTML = `<span class="text-emerald-400 font-medium">✓ Online (${data.title} v${data.version}, ${data.latency_ms}ms)</span>`;
+    } else {
+      resultSpan.innerHTML = `<span class="text-rose-400 font-medium">✕ Offline: ${data.error || "Cannot reach host"} (${data.latency_ms}ms)</span>`;
+    }
+  } catch (err) {
+    resultSpan.innerHTML = `<span class="text-rose-400">✕ Error: ${err.message}</span>`;
+  }
+}
+
+// --- Microscope Hardware State & Viewport ---
+
+async function refreshMicroscopeState(silent = false) {
+  try {
+    const res = await fetch("/api/microscope/state");
+    const data = await res.json();
+
+    const badge = document.getElementById("badge-microscope");
+    const banner = document.getElementById("chat-hardware-banner");
+
+    if (data.status === "connected") {
+      badge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-950/70 border border-emerald-700/60 text-emerald-300";
+      badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Microscope: Online</span>';
+      if (banner) banner.classList.add("hidden");
+
+      document.getElementById("pos-x").textContent = data.position.x;
+      document.getElementById("pos-y").textContent = data.position.y;
+      document.getElementById("pos-z").textContent = data.position.z;
+
+      if (data.sharpness !== null && data.sharpness !== undefined) {
+        document.getElementById("sharpness-value").textContent = data.sharpness.toFixed(1);
+        const pct = Math.min(100, Math.max(0, data.sharpness));
+        document.getElementById("sharpness-bar").style.width = pct + "%";
+      }
+    } else {
+      badge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800/90 border border-slate-700 text-slate-300";
+      badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Microscope: Offline (Chat Enabled)</span>';
+      if (banner) banner.classList.remove("hidden");
+    }
+  } catch (err) {
+    if (!silent) console.error("Error refreshing microscope state:", err);
+  }
+}
+
+function refreshSnapshot() {
+  const icon = document.getElementById("snap-refresh-icon");
+  if (icon) icon.classList.add("animate-spin");
+
+  const img = document.getElementById("live-snapshot-img");
+  img.src = "/api/microscope/snapshot?t=" + new Date().getTime();
+
+  setTimeout(() => {
+    if (icon) icon.classList.remove("animate-spin");
+  }, 600);
+}
+
+async function jogMove(dx, dy, dz) {
+  try {
+    const res = await fetch("/api/microscope/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "move", params: { x: dx, y: dy, z: dz, absolute: false } }),
+    });
+    const data = await res.json();
+    if (data.position) {
+      document.getElementById("pos-x").textContent = data.position.x;
+      document.getElementById("pos-y").textContent = data.position.y;
+      document.getElementById("pos-z").textContent = data.position.z;
+    }
+    refreshSnapshot();
+  } catch (err) {
+    console.error("Jog move error:", err);
+  }
+}
+
+async function quickAction(actionName) {
+  try {
+    const res = await fetch("/api/microscope/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: actionName }),
+    });
+    const data = await res.json();
+    refreshMicroscopeState();
+    refreshSnapshot();
+  } catch (err) {
+    console.error("Quick action error:", err);
+  }
+}
+
+// --- MCP Server Management ---
+
+async function refreshMCPStatus(silent = false) {
+  try {
+    const res = await fetch("/api/mcp/status");
+    const data = await res.json();
+
+    const badgeDot = document.getElementById("badge-mcp-dot");
+    const badgeText = document.getElementById("badge-mcp-text");
+    const statusText = document.getElementById("mcp-status-text");
+    const transportText = document.getElementById("mcp-transport-text");
+    const portText = document.getElementById("mcp-port-text");
+    const uptimeText = document.getElementById("mcp-uptime-text");
+    const logsPre = document.getElementById("mcp-logs-pre");
+
+    transportText.textContent = data.transport ? data.transport.toUpperCase() : "SSE";
+    portText.textContent = data.port || 8000;
+    uptimeText.textContent = data.uptime_seconds ? `${data.uptime_seconds}s` : "0s";
+
+    if (data.running) {
+      badgeDot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+      badgeText.textContent = `MCP: Running (:${data.port})`;
+      statusText.innerHTML = `<span class="text-emerald-400 font-semibold">Running (PID ${data.pid})</span>`;
+      document.getElementById("mcp-start-btn").disabled = true;
+      document.getElementById("mcp-stop-btn").disabled = false;
+    } else {
+      badgeDot.className = "w-2 h-2 rounded-full bg-slate-500";
+      badgeText.textContent = "MCP: Stopped";
+      statusText.innerHTML = '<span class="text-slate-400">Stopped</span>';
+      document.getElementById("mcp-start-btn").disabled = false;
+      document.getElementById("mcp-stop-btn").disabled = true;
+    }
+
+    if (data.logs && data.logs.length > 0) {
+      logsPre.textContent = data.logs.join("\n");
+      logsPre.scrollTop = logsPre.scrollHeight;
+    }
+  } catch (err) {
+    if (!silent) console.error("Error refreshing MCP status:", err);
+  }
+}
+
+async function startMCPServer() {
+  const btn = document.getElementById("mcp-start-btn");
+  btn.disabled = true;
+  try {
+    await fetch("/api/mcp/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ transport: "sse", port: 8000 }),
+    });
+    setTimeout(refreshMCPStatus, 600);
+  } catch (err) {
+    alert("Failed to start MCP server: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function stopMCPServer() {
+  const btn = document.getElementById("mcp-stop-btn");
+  btn.disabled = true;
+  try {
+    await fetch("/api/mcp/stop", { method: "POST" });
+    setTimeout(refreshMCPStatus, 600);
+  } catch (err) {
+    alert("Failed to stop MCP server: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadMCPTools() {
+  const container = document.getElementById("mcp-tools-container");
+  try {
+    const res = await fetch("/api/mcp/tools");
+    const tools = await res.json();
+
+    if (!tools || tools.length === 0) {
+      container.innerHTML = '<div class="text-slate-500">No tools found.</div>';
+      return;
+    }
+
+    container.innerHTML = tools
+      .map(
+        t => `
+        <div class="p-3 bg-slate-950 rounded-xl border border-slate-800/80 hover:border-slate-700 transition">
+          <div class="font-mono text-teal-400 font-semibold text-xs flex items-center space-x-1.5">
+            <span>⚙️</span>
+            <span>${t.name}</span>
+          </div>
+          <div class="text-slate-400 text-[11px] mt-1 leading-relaxed">${t.description || "Microscope tool."}</div>
+        </div>
+      `
+      )
+      .join("");
+  } catch (err) {
+    container.innerHTML = `<div class="text-rose-400">Error loading tools: ${err.message}</div>`;
+  }
+}
+
+// --- Agent Console & Chat ---
+
+function onModelChange(val) {
+  currentModel = val;
+  updateModelBadge(val);
+}
+
+function updateModelBadge(modelName) {
+  const badgeText = document.getElementById("badge-model-text");
+  if (modelName === "gemini-3.8-flash") {
+    badgeText.textContent = "Gemini 3.8 Flash";
+  } else {
+    badgeText.textContent = "Gemini 2.5 Flash";
+  }
+}
+
+function sendQuickPrompt(promptText) {
+  document.getElementById("chat-input").value = promptText;
+  handleChatSubmit(new Event("submit"));
+}
+
+function clearChat() {
+  const container = document.getElementById("chat-messages");
+  container.innerHTML = `
+    <div class="flex space-x-3">
+      <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
+        <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+        <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Operator</p>
+        <p class="text-slate-300">Chat reset. Ready for next instructions.</p>
+      </div>
+    </div>
+  `;
+  if (window.lucide) window.lucide.createIcons();
+}
+
+async function handleChatSubmit(e) {
+  if (e) e.preventDefault();
+  const input = document.getElementById("chat-input");
+  const sendBtn = document.getElementById("chat-send-btn");
+  const message = input.value.trim();
+  if (!message) return;
+
+  const messagesContainer = document.getElementById("chat-messages");
+
+  // 1. Append User Message Bubble
+  const userHtml = `
+    <div class="flex justify-end space-x-3">
+      <div class="bg-teal-600 text-slate-950 font-medium rounded-2xl rounded-tr-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+        ${escapeHtml(message)}
+      </div>
+    </div>
+  `;
+  messagesContainer.insertAdjacentHTML("beforeend", userHtml);
+  input.value = "";
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+
+  // 2. Loading Placeholder
+  const loadingId = "msg-" + Date.now();
+  const loadingHtml = `
+    <div id="${loadingId}" class="flex space-x-3">
+      <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
+        <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-slate-400 flex items-center space-x-2">
+        <span class="w-2 h-2 rounded-full bg-teal-400 animate-ping"></span>
+        <span>Operator reasoning and executing tools...</span>
+      </div>
+    </div>
+  `;
+  messagesContainer.insertAdjacentHTML("beforeend", loadingHtml);
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  if (window.lucide) window.lucide.createIcons();
+
+  sendBtn.disabled = true;
+
+  try {
+    const res = await fetch("/api/agent/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: message,
+        model: currentModel,
+        use_mcp: document.getElementById("agent-use-mcp").checked,
+      }),
+    });
+    const data = await res.json();
+
+    // Replace Loading Placeholder with Agent Response
+    const loadingEl = document.getElementById(loadingId);
+
+    let toolCallsHtml = "";
+    if (data.tool_calls && data.tool_calls.length > 0) {
+      toolCallsHtml = `
+        <div class="my-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs font-mono space-y-1">
+          <div class="text-[10px] uppercase text-teal-400 font-bold tracking-wider">Executed Tool Calls:</div>
+          ${data.tool_calls.map(tc => `<div>• <span class="text-amber-400">${tc.name}</span>(${JSON.stringify(tc.args || tc.response || {})})</div>`).join("")}
+        </div>
+      `;
+    }
+
+    const agentHtml = `
+      <div class="flex space-x-3">
+        <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+          <div class="flex items-center justify-between mb-1">
+            <span class="font-medium text-teal-400 text-xs">OpenFlexure AI Operator</span>
+            <span class="text-[10px] text-slate-500 font-mono">${data.model_used || currentModel}</span>
+          </div>
+          ${toolCallsHtml}
+          <div class="text-slate-200 whitespace-pre-wrap">${escapeHtml(data.response)}</div>
+        </div>
+      </div>
+    `;
+
+    if (loadingEl) loadingEl.outerHTML = agentHtml;
+    refreshMicroscopeState();
+    refreshSnapshot();
+  } catch (err) {
+    const loadingEl = document.getElementById(loadingId);
+    if (loadingEl) {
+      loadingEl.outerHTML = `
+        <div class="flex space-x-3">
+          <div class="w-8 h-8 rounded-lg bg-rose-500/20 border border-rose-500/30 flex items-center justify-center shrink-0">
+            <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-400"></i>
+          </div>
+          <div class="bg-rose-950/50 border border-rose-800/80 text-rose-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm">
+            Error contacting agent: ${err.message}
+          </div>
+        </div>
+      `;
+    }
+  } finally {
+    sendBtn.disabled = false;
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    if (window.lucide) window.lucide.createIcons();
+  }
+}
+
+function escapeHtml(text) {
+  if (!text) return "";
+  const map = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;",
+  };
+  return text.replace(/[&<>"']/g, m => map[m]);
+}

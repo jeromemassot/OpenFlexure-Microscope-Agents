@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-slate-950 text-slate-100">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenFlexure Microscope AI Console</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Custom CSS -->
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="h-full flex flex-col font-sans antialiased overflow-hidden">
+
+  <!-- Top Header Navigation -->
+  <header class="bg-slate-900/90 backdrop-blur border-b border-slate-800 px-6 py-3.5 flex items-center justify-between z-20">
+    <div class="flex items-center space-x-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-teal-500/20">
+        <i data-lucide="microscope" class="w-6 h-6 text-slate-950 stroke-[2.5]"></i>
+      </div>
+      <div>
+        <h1 class="text-lg font-bold tracking-tight bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
+          OpenFlexure AI Controller
+        </h1>
+        <p class="text-xs text-slate-400">Microscope Agentic System &amp; Model Context Protocol (MCP)</p>
+      </div>
+    </div>
+
+    <!-- Live Status Badges -->
+    <div class="flex items-center space-x-3">
+      <!-- Microscope Badge -->
+      <div id="badge-microscope" class="flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 border border-slate-700 text-slate-300">
+        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+        <span id="badge-microscope-text">Connecting...</span>
+      </div>
+
+      <!-- MCP Server Badge -->
+      <div id="badge-mcp" class="flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 border border-slate-700 text-slate-300">
+        <span id="badge-mcp-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span id="badge-mcp-text">MCP: Stopped</span>
+      </div>
+
+      <!-- Gemini Credentials Badge -->
+      <div id="badge-creds" class="flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 border border-slate-700 text-slate-300">
+        <span id="badge-creds-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span id="badge-creds-text">Gemini: Checking...</span>
+      </div>
+
+      <!-- Active Model Badge -->
+      <div class="flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-indigo-950/70 border border-indigo-700/60 text-indigo-300">
+        <i data-lucide="sparkles" class="w-3.5 h-3.5 text-indigo-400"></i>
+        <span id="badge-model-text">Gemini 2.5 Flash</span>
+      </div>
+
+      <!-- Theme Switcher (Light / Dark / System) -->
+      <div id="theme-switcher" class="flex items-center bg-slate-800/80 rounded-xl p-1 border border-slate-700/80 text-xs text-slate-400 ml-2">
+        <button type="button" onclick="setTheme('light')" id="theme-btn-light" title="Light theme" class="p-1.5 rounded-lg hover:text-teal-400 transition">
+          <i data-lucide="sun" class="w-3.5 h-3.5"></i>
+        </button>
+        <button type="button" onclick="setTheme('dark')" id="theme-btn-dark" title="Dark theme" class="p-1.5 rounded-lg hover:text-teal-400 transition">
+          <i data-lucide="moon" class="w-3.5 h-3.5"></i>
+        </button>
+        <button type="button" onclick="setTheme('system')" id="theme-btn-system" title="System theme" class="p-1.5 rounded-lg hover:text-teal-400 transition">
+          <i data-lucide="monitor" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <nav class="bg-slate-900 border-b border-slate-800 px-6 flex space-x-8 text-sm font-medium">
+    <button id="tab-btn-agent" onclick="switchTab('agent')" class="tab-btn active py-3 border-b-2 border-teal-500 text-teal-400 flex items-center space-x-2 transition">
+      <i data-lucide="bot" class="w-4 h-4"></i>
+      <span>Microscope Operator Agent</span>
+    </button>
+    <button id="tab-btn-mcp" onclick="switchTab('mcp')" class="tab-btn py-3 border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center space-x-2 transition">
+      <i data-lucide="server" class="w-4 h-4"></i>
+      <span>MCP Server Manager</span>
+    </button>
+    <button id="tab-btn-settings" onclick="switchTab('settings')" class="tab-btn py-3 border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center space-x-2 transition">
+      <i data-lucide="settings-2" class="w-4 h-4"></i>
+      <span>Settings &amp; .env Setup</span>
+    </button>
+  </nav>
+
+  <!-- Main View Area -->
+  <main class="flex-1 overflow-hidden relative">
+
+    <!-- ================================================================= -->
+    <!-- TAB 1: Microscope Operator Agent & Lab Console -->
+    <!-- ================================================================= -->
+    <div id="tab-agent" class="tab-pane active h-full flex flex-col lg:flex-row">
+      <!-- Left: Chat Stream & Input -->
+      <div class="flex-1 flex flex-col h-full border-r border-slate-800">
+        <!-- Agent Top Bar -->
+        <div class="px-6 py-3 bg-slate-900/50 border-b border-slate-800 flex items-center justify-between">
+          <div class="flex items-center space-x-4">
+            <label class="text-xs font-medium text-slate-400">Model Selection:</label>
+            <select id="agent-model-select" onchange="onModelChange(this.value)" class="bg-slate-800 border border-slate-700 text-xs rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-teal-500">
+              <option value="gemini-2.5-flash" selected>Gemini 2.5 Flash (Fast, Recommended)</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Advanced Reasoning)</option>
+            </select>
+
+            <label class="flex items-center space-x-2 text-xs text-slate-400 cursor-pointer ml-4">
+              <input type="checkbox" id="agent-use-mcp" class="rounded bg-slate-800 border-slate-700 text-teal-500 focus:ring-0">
+              <span>Use MCP Toolset Transport</span>
+            </label>
+          </div>
+
+          <button onclick="clearChat()" class="text-xs text-slate-400 hover:text-slate-200 flex items-center space-x-1.5 px-2.5 py-1 rounded bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Reset Chat</span>
+          </button>
+        </div>
+
+        <!-- Chat Status Notice (when hardware is offline) -->
+        <div id="chat-hardware-banner" class="hidden px-6 py-2.5 bg-teal-950/30 border-b border-teal-800/30 text-xs text-teal-200 flex items-center justify-between">
+          <div class="flex items-center space-x-2">
+            <i data-lucide="info" class="w-3.5 h-3.5 text-teal-400 shrink-0"></i>
+            <span><strong>Chat Agent Ready:</strong> Microscope hardware is offline. You can chat freely about microscopy techniques, protocol planning, or test agent reasoning.</span>
+          </div>
+          <span class="text-[10px] bg-teal-900/60 border border-teal-700/50 text-teal-300 px-2 py-0.5 rounded-full font-medium">Chat Enabled</span>
+        </div>
+
+        <!-- Chat Messages Container -->
+        <div id="chat-messages" class="flex-1 p-6 overflow-y-auto space-y-4">
+          <!-- Initial Welcome Message -->
+          <div class="flex space-x-3">
+            <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
+              <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+              <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Operator</p>
+              <p class="text-slate-300">
+                Hello! I am ready to operate the OpenFlexure microscope. You can instruct me in natural language to move the stage, measure focal sharpness, find focus with autofocus, take high-resolution captures, or run multi-tile scans.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Suggested Quick Prompts -->
+        <div class="px-6 py-2 bg-slate-900/40 border-t border-slate-800 flex flex-wrap gap-2 text-xs">
+          <span class="text-slate-500 py-1">Quick prompts:</span>
+          <button onclick="sendQuickPrompt('Check current stage coordinates and zero the stage')" class="chip-btn">📍 Zero Stage</button>
+          <button onclick="sendQuickPrompt('Measure current sharpness and run autofocus')" class="chip-btn">🎯 Find Focus</button>
+          <button onclick="sendQuickPrompt('Capture a high-resolution image tagged with specimen-1')" class="chip-btn">📸 Capture Image</button>
+          <button onclick="sendQuickPrompt('Perform a 2x2 tile scan of the specimen area')" class="chip-btn">🗺️ 2x2 Tile Scan</button>
+        </div>
+
+        <!-- Chat Input Bar -->
+        <div class="p-4 bg-slate-900 border-t border-slate-800">
+          <form onsubmit="handleChatSubmit(event)" class="flex space-x-3">
+            <input
+              type="text"
+              id="chat-input"
+              placeholder="Tell the operator what to do (e.g. 'move stage up 50 microsteps and check focus')..."
+              class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
+              autocomplete="off"
+            />
+            <button
+              type="submit"
+              id="chat-send-btn"
+              class="px-5 py-2.5 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-slate-950 font-semibold text-sm rounded-xl shadow-lg shadow-teal-500/10 flex items-center space-x-2 transition disabled:opacity-50"
+            >
+              <span>Send</span>
+              <i data-lucide="send" class="w-4 h-4"></i>
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Right: Live Microscope Viewport & Stage Controls -->
+      <div class="w-full lg:w-96 bg-slate-950/60 p-5 overflow-y-auto space-y-5">
+        <!-- Live Camera Viewport -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center space-x-2">
+              <i data-lucide="camera" class="w-4 h-4 text-teal-400"></i>
+              <span>Live Camera Stream</span>
+            </h3>
+            <button onclick="refreshSnapshot()" class="text-xs text-slate-400 hover:text-teal-400 flex items-center space-x-1 transition">
+              <i data-lucide="refresh-cw" id="snap-refresh-icon" class="w-3.5 h-3.5"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <div class="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-800 flex items-center justify-center group">
+            <img id="live-snapshot-img" src="/api/microscope/snapshot" alt="Microscope Snapshot" class="w-full h-full object-contain">
+            <div id="live-snapshot-overlay" class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/70 backdrop-blur text-[10px] text-slate-300 font-mono">
+              JPEG Stream (Snapshot)
+            </div>
+          </div>
+        </div>
+
+        <!-- Stage Coordinates & Focus Gauge -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center space-x-2">
+              <i data-lucide="navigation" class="w-4 h-4 text-teal-400"></i>
+              <span>Stage Position (microsteps)</span>
+            </h3>
+            <button onclick="refreshMicroscopeState()" class="text-xs text-slate-400 hover:text-teal-400">
+              <i data-lucide="refresh-ccw" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-center font-mono">
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+              <div class="text-[10px] text-slate-500 uppercase">X Axis</div>
+              <div id="pos-x" class="text-base font-bold text-slate-100">0</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+              <div class="text-[10px] text-slate-500 uppercase">Y Axis</div>
+              <div id="pos-y" class="text-base font-bold text-slate-100">0</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+              <div class="text-[10px] text-slate-500 uppercase">Z (Focus)</div>
+              <div id="pos-z" class="text-base font-bold text-teal-400">0</div>
+            </div>
+          </div>
+
+          <!-- Sharpness Meter -->
+          <div>
+            <div class="flex justify-between text-xs text-slate-400 mb-1">
+              <span>Focal Sharpness Metric:</span>
+              <span id="sharpness-value" class="font-mono text-teal-400">--</span>
+            </div>
+            <div class="w-full bg-slate-950 rounded-full h-2 overflow-hidden border border-slate-800">
+              <div id="sharpness-bar" class="bg-gradient-to-r from-teal-500 to-emerald-400 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Manual Jog Controller -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm">
+          <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-3 flex items-center space-x-2">
+            <i data-lucide="gamepad-2" class="w-4 h-4 text-teal-400"></i>
+            <span>Manual Jog Controls</span>
+          </h3>
+
+          <div class="flex flex-col items-center space-y-2">
+            <button onclick="jogMove(0, 100, 0)" class="jog-btn">▲ +Y</button>
+            <div class="flex space-x-2">
+              <button onclick="jogMove(-100, 0, 0)" class="jog-btn">◀ -X</button>
+              <button onclick="quickAction('zero')" class="jog-btn bg-slate-800 text-amber-400 border-amber-500/30">Zero</button>
+              <button onclick="jogMove(100, 0, 0)" class="jog-btn">+X ▶</button>
+            </div>
+            <button onclick="jogMove(0, -100, 0)" class="jog-btn">▼ -Y</button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-slate-800">
+            <button onclick="jogMove(0, 0, 50)" class="jog-btn">Focus Up (+Z)</button>
+            <button onclick="jogMove(0, 0, -50)" class="jog-btn">Focus Down (-Z)</button>
+            <button onclick="quickAction('autofocus')" class="jog-btn bg-teal-950/60 text-teal-300 border-teal-500/40 col-span-2">🎯 Auto Focus</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================= -->
+    <!-- TAB 2: MCP Server Manager -->
+    <!-- ================================================================= -->
+    <div id="tab-mcp" class="tab-pane hidden h-full overflow-y-auto p-8 max-w-5xl mx-auto space-y-6">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-5">
+        <div>
+          <h2 class="text-xl font-bold text-white flex items-center space-x-2.5">
+            <i data-lucide="server" class="w-6 h-6 text-teal-400"></i>
+            <span>Model Context Protocol (MCP) Server</span>
+          </h2>
+          <p class="text-sm text-slate-400 mt-1">Manage the local OpenFlexure MCP server to interface microscope tools with external clients (ADK, Claude, Cursor).</p>
+        </div>
+
+        <div class="flex space-x-3">
+          <button id="mcp-start-btn" onclick="startMCPServer()" class="px-4 py-2 bg-teal-500 hover:bg-teal-400 text-slate-950 font-semibold text-sm rounded-xl flex items-center space-x-2 transition">
+            <i data-lucide="play" class="w-4 h-4"></i>
+            <span>Start Server</span>
+          </button>
+          <button id="mcp-stop-btn" onclick="stopMCPServer()" class="px-4 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 font-semibold text-sm rounded-xl flex items-center space-x-2 transition">
+            <i data-lucide="square" class="w-4 h-4"></i>
+            <span>Stop Server</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Server Status Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div class="text-xs text-slate-500 font-medium">Status</div>
+          <div id="mcp-status-text" class="text-lg font-bold text-slate-300 mt-1">Stopped</div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div class="text-xs text-slate-500 font-medium">Transport</div>
+          <div id="mcp-transport-text" class="text-lg font-bold text-teal-400 mt-1">SSE</div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div class="text-xs text-slate-500 font-medium">Port</div>
+          <div id="mcp-port-text" class="text-lg font-bold text-slate-100 mt-1">8000</div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div class="text-xs text-slate-500 font-medium">Uptime</div>
+          <div id="mcp-uptime-text" class="text-lg font-bold text-slate-100 mt-1">0s</div>
+        </div>
+      </div>
+
+      <!-- Server Console Logs -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center space-x-2">
+            <i data-lucide="terminal" class="w-4 h-4 text-teal-400"></i>
+            <span>MCP Server Console Logs</span>
+          </h3>
+          <button onclick="refreshMCPStatus()" class="text-xs text-slate-400 hover:text-slate-200">Refresh Logs</button>
+        </div>
+        <pre id="mcp-logs-pre" class="h-44 bg-slate-950 border border-slate-800/80 rounded-xl p-3 text-xs font-mono text-slate-400 overflow-y-auto leading-relaxed">No logs yet.</pre>
+      </div>
+
+      <!-- Available Tools Catalog -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
+        <h3 class="text-sm font-semibold text-slate-200 flex items-center space-x-2">
+          <i data-lucide="wrench" class="w-4 h-4 text-teal-400"></i>
+          <span>Exposed Microscope MCP Tools</span>
+        </h3>
+        <div id="mcp-tools-container" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <!-- Populated by JavaScript -->
+          <div class="p-3 bg-slate-950 rounded-xl border border-slate-800 text-slate-400">Loading tools...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================= -->
+    <!-- TAB 3: Settings & .env Setup -->
+    <!-- ================================================================= -->
+    <div id="tab-settings" class="tab-pane hidden h-full overflow-y-auto p-8 max-w-4xl mx-auto space-y-8">
+      <div class="border-b border-slate-800 pb-5">
+        <h2 class="text-xl font-bold text-white flex items-center space-x-2.5">
+          <i data-lucide="sliders" class="w-6 h-6 text-teal-400"></i>
+          <span>Environment &amp; Hardware Configuration</span>
+        </h2>
+        <p class="text-sm text-slate-400 mt-1">Configure microscope hardware connection, authentication (Google AI Studio or Vertex AI), and default models. Automatically updates `.env`.</p>
+      </div>
+
+      <form onsubmit="handleSettingsSave(event)" class="space-y-6">
+
+        <!-- Card: Microscope Connection -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
+          <h3 class="text-sm font-semibold text-teal-400 uppercase tracking-wider flex items-center space-x-2">
+            <i data-lucide="radio" class="w-4 h-4"></i>
+            <span>Microscope Hardware Connection</span>
+          </h3>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">Microscope Base URL</label>
+              <input
+                type="text"
+                id="cfg-base-url"
+                placeholder="http://microscope.local:5000"
+                class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-teal-500"
+                required
+              />
+              <p class="text-[11px] text-slate-500 mt-1">Direct HTTP connection to Raspberry Pi 4 (default port 5000).</p>
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">Simulation / Mock Mode</label>
+              <div class="flex items-center space-x-3 mt-2">
+                <input type="checkbox" id="cfg-mock-mode" class="rounded bg-slate-800 border-slate-700 text-teal-500 focus:ring-0 w-4 h-4">
+                <label for="cfg-mock-mode" class="text-sm text-slate-300 cursor-pointer">Enable Mock Simulator (Hardware-free)</label>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1">Simulates OpenFlexure API v2.10.1 when physical microscope is offline.</p>
+            </div>
+          </div>
+
+          <!-- Test Connection Button -->
+          <div class="pt-2 flex items-center space-x-3">
+            <button type="button" onclick="testConnection()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 rounded-xl border border-slate-700 flex items-center space-x-2 transition">
+              <i data-lucide="plug-zap" class="w-3.5 h-3.5 text-teal-400"></i>
+              <span>Test Microscope Connection</span>
+            </button>
+            <span id="test-conn-result" class="text-xs text-slate-400"></span>
+          </div>
+        </div>
+
+        <!-- Card: Gemini & Vertex AI Authentication -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-teal-400 uppercase tracking-wider flex items-center space-x-2">
+              <i data-lucide="key" class="w-4 h-4"></i>
+              <span>Gemini API &amp; Vertex AI Setup</span>
+            </h3>
+
+            <!-- Switcher: AI Studio vs Vertex AI -->
+            <div class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+              <button type="button" id="auth-mode-studio-btn" onclick="setAuthMode('studio')" class="px-3 py-1 rounded-lg font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30 transition">
+                Google AI Studio
+              </button>
+              <button type="button" id="auth-mode-vertex-btn" onclick="setAuthMode('vertex')" class="px-3 py-1 rounded-lg font-medium text-slate-400 hover:text-slate-200 transition">
+                Google Cloud Vertex AI
+              </button>
+            </div>
+          </div>
+
+          <!-- Section A: Google AI Studio -->
+          <div id="section-studio" class="space-y-3">
+            <label class="block text-xs font-medium text-slate-300">Google AI Studio API Key (<code class="text-teal-400 font-mono">GOOGLE_API_KEY</code>)</label>
+            <div class="relative">
+              <input
+                type="password"
+                id="cfg-api-key"
+                placeholder="AIzaSy..."
+                class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-teal-500 pr-10"
+              />
+              <button type="button" onclick="togglePasswordVisibility('cfg-api-key')" class="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-500">
+              Get your key from <a href="https://aistudio.google.com/apikey" target="_blank" class="text-teal-400 hover:underline">Google AI Studio</a>.
+            </p>
+          </div>
+
+          <!-- Section B: Vertex AI Parameters -->
+          <div id="section-vertex" class="space-y-4 hidden border-t border-slate-800 pt-4">
+            <div class="flex items-center space-x-2">
+              <input type="checkbox" id="cfg-use-vertex" class="rounded bg-slate-800 border-slate-700 text-teal-500 focus:ring-0 w-4 h-4">
+              <label for="cfg-use-vertex" class="text-xs font-medium text-slate-200 cursor-pointer">Enable Google Cloud Vertex AI (<code class="text-teal-400">GOOGLE_GENAI_USE_VERTEXAI=true</code>)</label>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1.5">GCP Project ID (<code class="text-teal-400">GOOGLE_CLOUD_PROJECT</code>)</label>
+                <input
+                  type="text"
+                  id="cfg-vertex-project"
+                  placeholder="my-gcp-project-123"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-teal-500"
+                />
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1.5">Region / Location (<code class="text-teal-400">GOOGLE_CLOUD_LOCATION</code>)</label>
+                <input
+                  type="text"
+                  id="cfg-vertex-location"
+                  placeholder="us-central1"
+                  value="us-central1"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-teal-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">Service Account Credentials JSON Path (<code class="text-teal-400">GOOGLE_APPLICATION_CREDENTIALS</code>)</label>
+              <input
+                type="text"
+                id="cfg-vertex-creds"
+                placeholder="/path/to/service-account.json"
+                class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-teal-500"
+              />
+              <p class="text-[11px] text-slate-500 mt-1">Optional if already authenticated using <code class="text-slate-400 font-mono">gcloud auth application-default login</code>.</p>
+            </div>
+          </div>
+
+          <!-- Verify Credentials Action -->
+          <div class="pt-2 border-t border-slate-800/80 flex items-center space-x-3">
+            <button type="button" onclick="verifyCredentials()" id="verify-creds-btn" class="px-4 py-2 bg-teal-950/70 hover:bg-teal-900/80 text-xs font-semibold text-teal-300 rounded-xl border border-teal-700/60 flex items-center space-x-2 transition shadow-sm">
+              <i data-lucide="shield-check" class="w-3.5 h-3.5 text-teal-400"></i>
+              <span>Verify Gemini Credentials</span>
+            </button>
+            <span id="verify-creds-result" class="text-xs text-slate-400"></span>
+          </div>
+        </div>
+
+        <!-- Card: Default Gemini Model -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
+          <h3 class="text-sm font-semibold text-teal-400 uppercase tracking-wider flex items-center space-x-2">
+            <i data-lucide="cpu" class="w-4 h-4"></i>
+            <span>Default Gemini Model</span>
+          </h3>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">Select Primary Model</label>
+            <select id="cfg-default-model" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-teal-500">
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Ultra-fast, lowest latency for live control)</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash (High intelligence, complex multi-step analysis)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Submit Button -->
+        <div class="flex items-center justify-between pt-2">
+          <button
+            type="submit"
+            id="save-settings-btn"
+            class="px-6 py-2.5 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-slate-950 font-semibold text-sm rounded-xl shadow-lg shadow-teal-500/10 flex items-center space-x-2 transition"
+          >
+            <i data-lucide="save" class="w-4 h-4"></i>
+            <span>Save Configuration to .env</span>
+          </button>
+
+          <span id="save-settings-toast" class="text-xs text-emerald-400 font-medium hidden"></span>
+        </div>
+      </form>
+    </div>
+
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

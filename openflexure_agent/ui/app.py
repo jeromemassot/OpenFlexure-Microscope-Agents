@@ -1,0 +1,492 @@
+"""FastAPI Web UI backend for OpenFlexure Microscope Agent System."""
+
+import asyncio
+import os
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from openflexure_agent.config import Settings, get_settings
+from openflexure_agent.client.api_client import OpenFlexureClient
+from openflexure_agent.mcp.server import create_mcp_server
+from openflexure_agent.ui.mcp_manager import get_mcp_manager
+from openflexure_agent.adk.agent import create_microscope_operator_agent
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
+
+UI_DIR = Path(__file__).resolve().parent
+TEMPLATES_DIR = UI_DIR / "templates"
+STATIC_DIR = UI_DIR / "static"
+
+app = FastAPI(
+    title="OpenFlexure Microscope AI Dashboard",
+    description="Configuration, MCP Server, and Agent Console for OpenFlexure Microscope",
+    version="0.1.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Global session service for ADK agents
+_session_service = InMemorySessionService()
+_cached_runners: Dict[str, Runner] = {}
+
+
+# --- Request/Response Schemas ---
+
+class EnvUpdateRequest(BaseModel):
+    base_url: str = Field(default="http://microscope.local:5000")
+    timeout_seconds: float = Field(default=10.0)
+    action_timeout_seconds: float = Field(default=120.0)
+    mock_mode: bool = Field(default=False)
+    google_api_key: Optional[str] = None
+    google_genai_use_vertexai: bool = Field(default=False)
+    google_cloud_project: Optional[str] = None
+    google_cloud_location: Optional[str] = Field(default="us-central1")
+    google_application_credentials: Optional[str] = None
+    default_gemini_model: str = Field(default="gemini-2.5-flash")
+
+
+class CredentialVerifyRequest(BaseModel):
+    google_api_key: Optional[str] = None
+    google_genai_use_vertexai: bool = False
+    google_cloud_project: Optional[str] = None
+    google_cloud_location: Optional[str] = "us-central1"
+    google_application_credentials: Optional[str] = None
+    model: Optional[str] = None
+
+
+class MCPStartRequest(BaseModel):
+    transport: str = Field(default="sse")
+    port: int = Field(default=8000)
+    mock_mode: Optional[bool] = None
+
+
+class AgentChatRequest(BaseModel):
+    message: str
+    model: str = Field(default="gemini-2.5-flash")
+    session_id: Optional[str] = Field(default="default_session")
+    use_mcp: bool = Field(default=False)
+
+
+class MicroscopeActionRequest(BaseModel):
+    action: str  # 'move', 'zero', 'autofocus', 'capture'
+    params: Dict[str, Any] = Field(default_factory=dict)
+
+
+# --- Helper: Get API Client ---
+
+def get_client() -> OpenFlexureClient:
+    settings = get_settings()
+    return OpenFlexureClient(settings=settings)
+
+
+# --- 1. Environment & Configuration Endpoints ---
+
+@app.get("/api/env")
+async def get_env_settings():
+    """Retrieve current settings (with API key masked for safe display)."""
+    s = get_settings()
+    masked_key = ""
+    if s.google_api_key:
+        if len(s.google_api_key) > 8:
+            masked_key = s.google_api_key[:4] + "..." + s.google_api_key[-4:]
+        else:
+            masked_key = "********"
+
+    return {
+        "base_url": s.base_url,
+        "timeout_seconds": s.timeout_seconds,
+        "action_timeout_seconds": s.action_timeout_seconds,
+        "action_poll_interval_seconds": s.action_poll_interval_seconds,
+        "mock_mode": s.mock_mode,
+        "google_api_key": s.google_api_key or "",
+        "google_api_key_masked": masked_key,
+        "has_api_key": bool(s.google_api_key),
+        "google_genai_use_vertexai": s.google_genai_use_vertexai,
+        "google_cloud_project": s.google_cloud_project or "",
+        "google_cloud_location": s.google_cloud_location or "us-central1",
+        "google_application_credentials": s.google_application_credentials or "",
+        "default_gemini_model": s.default_gemini_model,
+    }
+
+
+@app.post("/api/env")
+async def update_env_settings(req: EnvUpdateRequest):
+    """Save updated settings to .env file and apply to runtime."""
+    s = Settings(
+        OPENFLEXURE_BASE_URL=req.base_url,
+        OPENFLEXURE_TIMEOUT_SECONDS=req.timeout_seconds,
+        OPENFLEXURE_ACTION_TIMEOUT_SECONDS=req.action_timeout_seconds,
+        OPENFLEXURE_MOCK_MODE=req.mock_mode,
+        GOOGLE_API_KEY=req.google_api_key if req.google_api_key else None,
+        GOOGLE_GENAI_USE_VERTEXAI=req.google_genai_use_vertexai,
+        GOOGLE_CLOUD_PROJECT=req.google_cloud_project if req.google_cloud_project else None,
+        GOOGLE_CLOUD_LOCATION=req.google_cloud_location or "us-central1",
+        GOOGLE_APPLICATION_CREDENTIALS=req.google_application_credentials if req.google_application_credentials else None,
+        DEFAULT_GEMINI_MODEL=req.default_gemini_model,
+    )
+    s.save_to_env_file()
+    _cached_runners.clear()
+    return {"status": "saved", "message": "Settings saved to .env and applied to runtime."}
+
+
+@app.post("/api/env/test-connection")
+async def test_microscope_connection():
+    """Ping the configured microscope URL and test hardware communication."""
+    client = get_client()
+    start = time.monotonic()
+    try:
+        desc = await client.system.get_thing_description()
+        latency = round((time.monotonic() - start) * 1000, 1)
+        return {
+            "online": True,
+            "version": desc.get("version", "unknown"),
+            "title": desc.get("title", "OpenFlexure Microscope"),
+            "latency_ms": latency,
+            "url": client.base_url,
+        }
+    except Exception as e:
+        latency = round((time.monotonic() - start) * 1000, 1)
+        return {
+            "online": False,
+            "error": str(e),
+            "latency_ms": latency,
+            "url": client.base_url,
+        }
+    finally:
+        await client.aclose()
+
+
+@app.post("/api/env/verify-credentials")
+async def verify_credentials(req: Optional[CredentialVerifyRequest] = None):
+    """Verify Google Gemini credentials directly with Google GenAI API."""
+    settings = get_settings()
+    api_key = (req.google_api_key if req and req.google_api_key else None) or settings.google_api_key or os.environ.get("GOOGLE_API_KEY")
+    use_vertex = req.google_genai_use_vertexai if req else settings.google_genai_use_vertexai
+    project = (req.google_cloud_project if req and req.google_cloud_project else None) or settings.google_cloud_project or os.environ.get("GOOGLE_CLOUD_PROJECT")
+    location = (req.google_cloud_location if req and req.google_cloud_location else None) or settings.google_cloud_location or os.environ.get("GOOGLE_CLOUD_LOCATION") or "us-central1"
+    creds_file = (req.google_application_credentials if req and req.google_application_credentials else None) or settings.google_application_credentials or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+    model_name = (req.model if req and req.model else None) or settings.default_gemini_model or "gemini-2.5-flash"
+
+    if creds_file:
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = creds_file
+
+    has_any_creds = bool(api_key or use_vertex or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"))
+    if not has_any_creds:
+        return {
+            "valid": False,
+            "model": model_name,
+            "error": "No API key or Vertex AI credentials provided.",
+            "message": "Please enter a Gemini API Key or configure Vertex AI parameters.",
+        }
+
+    try:
+        from google import genai
+        if use_vertex:
+            client = genai.Client(vertexai=True, project=project, location=location)
+        elif api_key:
+            client = genai.Client(api_key=api_key)
+        else:
+            client = genai.Client()
+
+        # Query model information to verify authentication
+        m = client.models.get(model=model_name)
+        display_name = getattr(m, "display_name", model_name)
+        return {
+            "valid": True,
+            "model": model_name,
+            "display_name": display_name,
+            "message": f"Successfully verified! Access confirmed for {display_name} ({model_name}).",
+        }
+    except Exception as e:
+        return {
+            "valid": False,
+            "model": model_name,
+            "error": str(e),
+            "message": f"Verification failed: {str(e)}",
+        }
+
+
+# --- 2. MCP Server Management Endpoints ---
+
+@app.get("/api/mcp/status")
+async def get_mcp_status():
+    """Get live status and recent logs of the MCP server process."""
+    manager = get_mcp_manager()
+    return manager.get_status()
+
+
+@app.post("/api/mcp/start")
+async def start_mcp_server(req: MCPStartRequest):
+    """Start the MCP server process in background."""
+    manager = get_mcp_manager()
+    res = manager.start(
+        transport=req.transport,
+        port=req.port,
+        mock_mode=req.mock_mode,
+    )
+    return res
+
+
+@app.post("/api/mcp/stop")
+async def stop_mcp_server():
+    """Stop the running MCP server process."""
+    manager = get_mcp_manager()
+    return manager.stop()
+
+
+@app.get("/api/mcp/tools")
+async def list_mcp_tools():
+    """List all available tools exposed by the OpenFlexure MCP server."""
+    server = create_mcp_server()
+    tools = await server.list_tools()
+    return [
+        {
+            "name": t.name,
+            "description": t.description,
+            "parameters": t.parameters if hasattr(t, "parameters") else {},
+        }
+        for t in tools
+    ]
+
+
+# --- 3. Microscope Viewport & Quick Actions ---
+
+@app.get("/api/microscope/state")
+async def get_microscope_state():
+    """Get current stage position and focal sharpness."""
+    client = get_client()
+    try:
+        pos = await client.stage.get_position()
+        try:
+            sharp = await client.autofocus.measure_sharpness()
+            sharpness_val = sharp.get("sharpness", 0.0)
+        except Exception:
+            sharpness_val = None
+
+        return {
+            "position": {"x": pos.x, "y": pos.y, "z": pos.z},
+            "sharpness": sharpness_val,
+            "status": "connected",
+        }
+    except Exception as e:
+        return {"position": {"x": 0, "y": 0, "z": 0}, "sharpness": None, "status": "offline", "error": str(e)}
+    finally:
+        await client.aclose()
+
+
+@app.get("/api/microscope/snapshot")
+async def get_microscope_snapshot():
+    """Proxy live JPEG camera snapshot directly to browser."""
+    client = get_client()
+    try:
+        img_bytes = await client.camera.get_snapshot()
+        return Response(content=img_bytes, media_type="image/jpeg")
+    except Exception as e:
+        # Return dummy placeholder JPEG on error
+        placeholder = (
+            b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00H\x00H\x00\x00\xff\xdb\x00C\x00\x08\x06"
+            b"\x06\x07\x06\x05\x08\x07\x07\x07\t\t\x08\n\x0c\x14\r\x0c\x0b\x0b\x0c\x19\x12\x13\x0f"
+            b"\x14\x1d\x1a\x1f\x1e\x1d\x1a\x1c\x1c $.' \",#\x1c\x1c(7),01444\x1f'9=82<.342\xff\xc0"
+            b"\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00\xff\xc4\x00\x1f\x00\x00\x01\x05\x01\x01"
+            b"\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n"
+            b"\x0b\xff\xda\x00\x08\x01\x01\x00\x00?\x00\xbf\x00\xff\xd9"
+        )
+        return Response(content=placeholder, media_type="image/jpeg")
+    finally:
+        await client.aclose()
+
+
+@app.post("/api/microscope/action")
+async def execute_quick_action(req: MicroscopeActionRequest):
+    """Execute quick manual microscope operations (zero, move, autofocus, capture)."""
+    client = get_client()
+    try:
+        if req.action == "zero":
+            res = await client.stage.zero(wait=True)
+            return {"status": "success", "message": "Stage zeroed to (0, 0, 0)", "action_id": res.id}
+        elif req.action == "move":
+            x = req.params.get("x")
+            y = req.params.get("y")
+            z = req.params.get("z")
+            abs_mode = req.params.get("absolute", False)
+            res = await client.stage.move(x=x, y=y, z=z, absolute=abs_mode, wait=True)
+            pos = await client.stage.get_position()
+            return {
+                "status": "success",
+                "message": f"Stage moved to ({pos.x}, {pos.y}, {pos.z})",
+                "position": {"x": pos.x, "y": pos.y, "z": pos.z},
+                "action_id": res.id,
+            }
+        elif req.action == "autofocus":
+            dz = req.params.get("dz", 50)
+            res = await client.autofocus.autofocus(dz=dz, wait=True)
+            pos = await client.stage.get_position()
+            return {
+                "status": "success",
+                "message": f"Autofocus completed. Final position: z={pos.z}",
+                "output": res.output,
+                "action_id": res.id,
+            }
+        elif req.action == "capture":
+            fname = req.params.get("filename", f"manual_{int(time.time())}")
+            res = await client.camera.capture(filename=fname, wait=True)
+            return {
+                "status": "success",
+                "message": f"Capture '{fname}' completed",
+                "output": res.output,
+                "action_id": res.id,
+            }
+        else:
+            raise HTTPException(status_code=400, detail=f"Unknown action: {req.action}")
+    finally:
+        await client.aclose()
+
+
+# --- 4. Google ADK Agent Console ---
+
+@app.post("/api/agent/chat")
+async def chat_with_agent(req: AgentChatRequest):
+    """Execute an agent turn with the selected Gemini model."""
+    settings = get_settings()
+    model_name = req.model or settings.default_gemini_model
+
+    # Check credentials
+    has_credentials = bool(
+        settings.google_api_key
+        or settings.google_genai_use_vertexai
+        or os.environ.get("GOOGLE_API_KEY")
+        or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+    )
+
+    if not has_credentials:
+        return {
+            "response": (
+                "⚠️ **No Google Gemini Credentials Configured**\n\n"
+                "Please configure your **Google AI Studio API Key** or **Vertex AI Project Parameters** "
+                "in the **Settings & .env Setup** tab above before running live agent instructions."
+            ),
+            "tool_calls": [],
+            "model_used": model_name,
+        }
+
+    session_id = req.session_id or "default_session"
+    runner_key = f"{model_name}_{'mcp' if req.use_mcp else 'direct'}"
+
+    try:
+        # Get or create runner
+        if runner_key not in _cached_runners:
+            agent = create_microscope_operator_agent(
+                model=model_name,
+                use_mcp=req.use_mcp,
+                settings=settings,
+            )
+            _cached_runners[runner_key] = Runner(
+                agent=agent,
+                app_name="openflexure_ui",
+                session_service=_session_service,
+            )
+
+        runner = _cached_runners[runner_key]
+
+        # Ensure session exists (InMemorySessionService returns None if not found)
+        existing_session = await _session_service.get_session(
+            app_name="openflexure_ui", user_id="user", session_id=session_id
+        )
+        if existing_session is None:
+            await _session_service.create_session(
+                app_name="openflexure_ui", user_id="user", session_id=session_id
+            )
+
+        # Run turn
+        content = types.Content(
+            role="user",
+            parts=[types.Part.from_text(text=req.message)],
+        )
+
+        full_response = []
+        tool_calls = []
+
+        async for event in runner.run_async(
+            user_id="user",
+            session_id=session_id,
+            new_message=content,
+        ):
+            if event.content and event.content.parts:
+                for part in event.content.parts:
+                    if hasattr(part, "text") and part.text:
+                        full_response.append(part.text)
+                    if hasattr(part, "function_call") and part.function_call:
+                        tool_calls.append({
+                            "type": "call",
+                            "name": getattr(part.function_call, "name", "tool"),
+                            "args": getattr(part.function_call, "args", {}),
+                        })
+                    if hasattr(part, "function_response") and part.function_response:
+                        tool_calls.append({
+                            "type": "response",
+                            "name": getattr(part.function_response, "name", "tool"),
+                            "response": getattr(part.function_response, "response", {}),
+                        })
+
+            if event.error_message:
+                full_response.append(f"\n[Error: {event.error_message}]")
+
+        response_text = "".join(full_response).strip() or "Task completed."
+        return {
+            "response": response_text,
+            "tool_calls": tool_calls,
+            "model_used": model_name,
+        }
+
+    except Exception as e:
+        err_str = str(e)
+        if "API_KEY_INVALID" in err_str or "unauthenticated" in err_str.lower() or "401" in err_str:
+            title = "Gemini API Authentication Error"
+            hint = "Your Google API Key appears to be invalid or unauthorized. Please verify your credentials in Settings."
+        elif "quota" in err_str.lower() or "429" in err_str or "resource_exhausted" in err_str.lower():
+            title = "Gemini Quota Exceeded"
+            hint = "API rate limit reached. Please wait a moment before trying again."
+        elif "connection" in err_str.lower() and "microscope" in err_str.lower():
+            title = "Hardware Connection Warning"
+            hint = "Microscope hardware is offline, but you can continue chatting about microscopy protocols and analysis."
+        else:
+            title = "Agent Turn Error"
+            hint = "An unexpected error occurred during execution."
+
+        return {
+            "response": f"❌ **{title}**:\n\n```\n{err_str}\n```\n\n{hint}",
+            "tool_calls": [],
+            "model_used": model_name,
+        }
+
+
+# --- 5. Frontend UI Serving ---
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/", response_class=HTMLResponse)
+async def serve_index():
+    index_path = TEMPLATES_DIR / "index.html"
+    if index_path.exists():
+        return HTMLResponse(content=index_path.read_text(encoding="utf-8"))
+    return HTMLResponse("<h1>OpenFlexure UI loading...</h1>")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=8080)

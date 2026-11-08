@@ -1,0 +1,164 @@
+"""Configuration management for OpenFlexure Agent."""
+
+import os
+from functools import lru_cache
+from typing import Optional
+from dotenv import load_dotenv
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+load_dotenv()
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and .env file."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # OpenFlexure microscope base URL (e.g. http://microscope.local:5000 or http://192.168.1.100:5000)
+    base_url: str = Field(
+        default="http://microscope.local:5000",
+        alias="OPENFLEXURE_BASE_URL",
+        description="Base URL of OpenFlexure microscope HTTP server",
+    )
+
+    # Standard HTTP request timeout in seconds
+    timeout_seconds: float = Field(
+        default=10.0,
+        alias="OPENFLEXURE_TIMEOUT_SECONDS",
+        description="Timeout for direct HTTP calls in seconds",
+    )
+
+    # Action polling timeout in seconds (for moves, autofocus, captures, scans)
+    action_timeout_seconds: float = Field(
+        default=120.0,
+        alias="OPENFLEXURE_ACTION_TIMEOUT_SECONDS",
+        description="Timeout for asynchronous OpenFlexure actions in seconds",
+    )
+
+    # Polling interval in seconds
+    action_poll_interval_seconds: float = Field(
+        default=0.25,
+        alias="OPENFLEXURE_ACTION_POLL_INTERVAL_SECONDS",
+        description="Polling frequency for pending actions",
+    )
+
+    # Enable mock mode
+    mock_mode: bool = Field(
+        default=False,
+        alias="OPENFLEXURE_MOCK_MODE",
+        description="Enable simulated microscope backend without hardware",
+    )
+
+    # --- Google AI Studio Configuration ---
+    google_api_key: Optional[str] = Field(
+        default=None,
+        alias="GOOGLE_API_KEY",
+        description="Google AI Studio API key for Gemini LLM agent",
+    )
+
+    # --- Google Cloud Vertex AI Configuration ---
+    google_genai_use_vertexai: bool = Field(
+        default=False,
+        alias="GOOGLE_GENAI_USE_VERTEXAI",
+        description="Enable Vertex AI mode for Gemini requests (true/false)",
+    )
+
+    google_cloud_project: Optional[str] = Field(
+        default=None,
+        alias="GOOGLE_CLOUD_PROJECT",
+        description="Google Cloud Project ID for Vertex AI",
+    )
+
+    google_cloud_location: Optional[str] = Field(
+        default="us-central1",
+        alias="GOOGLE_CLOUD_LOCATION",
+        description="Google Cloud region for Vertex AI (e.g. us-central1, europe-west1)",
+    )
+
+    google_application_credentials: Optional[str] = Field(
+        default=None,
+        alias="GOOGLE_APPLICATION_CREDENTIALS",
+        description="Path to Google Cloud Service Account JSON key file",
+    )
+
+    # --- Model Selection ---
+    default_gemini_model: str = Field(
+        default="gemini-2.5-flash",
+        alias="DEFAULT_GEMINI_MODEL",
+        description="Default Gemini model (e.g. gemini-2.5-flash, gemini-3.8-flash)",
+    )
+
+    def save_to_env_file(self, filepath: str = ".env") -> None:
+        """Write current settings to a formatted .env file and update os.environ."""
+        lines = [
+            "# OpenFlexure Microscope Agent Configuration",
+            "# Generated via Web UI setup",
+            "",
+            "# --- OpenFlexure Microscope Hardware Connection ---",
+            f"OPENFLEXURE_BASE_URL={self.base_url}",
+            f"OPENFLEXURE_TIMEOUT_SECONDS={self.timeout_seconds}",
+            f"OPENFLEXURE_ACTION_TIMEOUT_SECONDS={self.action_timeout_seconds}",
+            f"OPENFLEXURE_ACTION_POLL_INTERVAL_SECONDS={self.action_poll_interval_seconds}",
+            f"OPENFLEXURE_MOCK_MODE={'true' if self.mock_mode else 'false'}",
+            "",
+            "# --- Google AI Studio (Gemini Developer API) ---",
+            f"GOOGLE_API_KEY={self.google_api_key or ''}",
+            "",
+            "# --- Google Cloud Vertex AI ---",
+            f"GOOGLE_GENAI_USE_VERTEXAI={'true' if self.google_genai_use_vertexai else 'false'}",
+            f"GOOGLE_CLOUD_PROJECT={self.google_cloud_project or ''}",
+            f"GOOGLE_CLOUD_LOCATION={self.google_cloud_location or 'us-central1'}",
+            f"GOOGLE_APPLICATION_CREDENTIALS={self.google_application_credentials or ''}",
+            "",
+            "# --- Default Model ---",
+            f"DEFAULT_GEMINI_MODEL={self.default_gemini_model}",
+            "",
+        ]
+
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+
+        # Apply to current process os.environ
+        os.environ["OPENFLEXURE_BASE_URL"] = self.base_url
+        os.environ["OPENFLEXURE_MOCK_MODE"] = "true" if self.mock_mode else "false"
+        if self.google_api_key:
+            os.environ["GOOGLE_API_KEY"] = self.google_api_key
+            os.environ["GEMINI_API_KEY"] = self.google_api_key
+        else:
+            if "GOOGLE_API_KEY" in os.environ:
+                del os.environ["GOOGLE_API_KEY"]
+            if "GEMINI_API_KEY" in os.environ:
+                del os.environ["GEMINI_API_KEY"]
+
+        os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "true" if self.google_genai_use_vertexai else "false"
+        if self.google_cloud_project:
+            os.environ["GOOGLE_CLOUD_PROJECT"] = self.google_cloud_project
+        if self.google_cloud_location:
+            os.environ["GOOGLE_CLOUD_LOCATION"] = self.google_cloud_location
+        if self.google_application_credentials:
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = self.google_application_credentials
+        os.environ["DEFAULT_GEMINI_MODEL"] = self.default_gemini_model
+
+        # Invalidate cache
+        get_settings.cache_clear()
+
+
+@lru_cache()
+def get_settings() -> Settings:
+    """Return cached application settings singleton and sync to os.environ."""
+    settings = Settings()
+    if settings.google_api_key:
+        os.environ["GOOGLE_API_KEY"] = settings.google_api_key
+        os.environ["GEMINI_API_KEY"] = settings.google_api_key
+    if settings.google_genai_use_vertexai:
+        os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "true"
+        if settings.google_cloud_project:
+            os.environ["GOOGLE_CLOUD_PROJECT"] = settings.google_cloud_project
+        if settings.google_cloud_location:
+            os.environ["GOOGLE_CLOUD_LOCATION"] = settings.google_cloud_location
+    return settings

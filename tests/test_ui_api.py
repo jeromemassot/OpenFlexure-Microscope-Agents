@@ -1,0 +1,137 @@
+"""Tests for OpenFlexure Web UI API."""
+
+import pytest
+from pathlib import Path
+from httpx import ASGITransport, AsyncClient
+from openflexure_agent.ui.app import app
+from openflexure_agent.mock.mock_server import create_mock_app
+
+
+@pytest.fixture(autouse=True)
+def preserve_env_file():
+    env_path = Path(".env")
+    original = env_path.read_text(encoding="utf-8") if env_path.exists() else None
+    yield
+    if original is not None:
+        env_path.write_text(original, encoding="utf-8")
+    elif env_path.exists():
+        env_path.unlink()
+
+
+@pytest.fixture
+async def ui_client():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+@pytest.mark.asyncio
+async def test_ui_index(ui_client):
+    resp = await ui_client.get("/")
+    assert resp.status_code == 200
+    assert "OpenFlexure Microscope AI Console" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_env_endpoints(ui_client, tmp_path, monkeypatch):
+    # Test GET /api/env
+    resp = await ui_client.get("/api/env")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "base_url" in data
+    assert "google_genai_use_vertexai" in data
+    assert "default_gemini_model" in data
+
+    # Test POST /api/env with Vertex AI parameters
+    update_payload = {
+        "base_url": "http://127.0.0.1:5000",
+        "timeout_seconds": 12.0,
+        "action_timeout_seconds": 90.0,
+        "mock_mode": True,
+        "google_api_key": "test-key-12345",
+        "google_genai_use_vertexai": True,
+        "google_cloud_project": "my-test-project",
+        "google_cloud_location": "us-central1",
+        "google_application_credentials": "/tmp/key.json",
+        "default_gemini_model": "gemini-3.8-flash",
+    }
+    post_resp = await ui_client.post("/api/env", json=update_payload)
+    assert post_resp.status_code == 200
+    assert post_resp.json()["status"] == "saved"
+
+    # Verify updated settings
+    verify_resp = await ui_client.get("/api/env")
+    v_data = verify_resp.json()
+    assert v_data["google_cloud_project"] == "my-test-project"
+    assert v_data["google_genai_use_vertexai"] is True
+    assert v_data["default_gemini_model"] == "gemini-3.8-flash"
+
+
+@pytest.mark.asyncio
+async def test_mcp_endpoints(ui_client):
+    # Status
+    status_resp = await ui_client.get("/api/mcp/status")
+    assert status_resp.status_code == 200
+    assert "running" in status_resp.json()
+
+    # Tools
+    tools_resp = await ui_client.get("/api/mcp/tools")
+    assert tools_resp.status_code == 200
+    tool_list = tools_resp.json()
+    tool_names = [t["name"] for t in tool_list]
+    assert "move_stage" in tool_names
+    assert "run_autofocus" in tool_names
+
+
+@pytest.mark.asyncio
+async def test_microscope_quick_actions(ui_client):
+    # State
+    state_resp = await ui_client.get("/api/microscope/state")
+    assert state_resp.status_code == 200
+    assert "position" in state_resp.json()
+
+    # Snapshot
+    snap_resp = await ui_client.get("/api/microscope/snapshot")
+    assert snap_resp.status_code == 200
+    assert snap_resp.headers["content-type"] == "image/jpeg"
+
+
+@pytest.mark.asyncio
+async def test_agent_chat_endpoint(ui_client):
+    # Test chat with model selection
+    chat_resp = await ui_client.post(
+        "/api/agent/chat",
+        json={
+            "message": "Hello operator, what is your name?",
+            "model": "gemini-2.5-flash",
+        },
+    )
+    assert chat_resp.status_code == 200
+    data = chat_resp.json()
+    assert "response" in data
+    assert data["model_used"] == "gemini-2.5-flash"
+
+    # Test with gemini-3.8-flash
+    chat_resp_38 = await ui_client.post(
+        "/api/agent/chat",
+        json={
+            "message": "Plan a scan",
+            "model": "gemini-3.8-flash",
+        },
+    )
+    assert chat_resp_38.status_code == 200
+    assert chat_resp_38.json()["model_used"] == "gemini-3.8-flash"
+
+
+@pytest.mark.asyncio
+async def test_verify_credentials_endpoint(ui_client):
+    # Test verify with explicitly invalid key
+    resp = await ui_client.post(
+        "/api/env/verify-credentials",
+        json={"google_api_key": "invalid_fake_key_12345", "model": "gemini-2.5-flash"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "valid" in data
+    assert data["valid"] is False
+    assert "error" in data or "message" in data
