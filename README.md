@@ -1,5 +1,18 @@
 # OpenFlexure Microscope Agent & MCP Server
 
+![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![Google ADK](https://img.shields.io/badge/Google_ADK-Framework-4285F4?style=for-the-badge&logo=google&logoColor=white)
+![Google Gemini](https://img.shields.io/badge/Google_Gemini-2.5_%7C_3.8-8E75C4?style=for-the-badge&logo=googlegemini&logoColor=white)
+![Model Context Protocol](https://img.shields.io/badge/MCP-Server-black?style=for-the-badge&logo=anthropic&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Framework-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063?style=for-the-badge&logo=pydantic&logoColor=white)
+![HTTPX](https://img.shields.io/badge/HTTPX-Async_Client-11998e?style=for-the-badge)
+![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-4B-C51A4A?style=for-the-badge&logo=raspberrypi&logoColor=white)
+![OpenFlexure](https://img.shields.io/badge/OpenFlexure-API_v2.10.1-006699?style=for-the-badge)
+![Pytest](https://img.shields.io/badge/Pytest-Async_Tests-0A9EDC?style=for-the-badge&logo=pytest&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-Dark_%26_Light_UI-38B2AC?style=for-the-badge&logo=tailwindcss&logoColor=white)
+
+
 An agentic hardware control system and **Model Context Protocol (MCP)** server for the [OpenFlexure Microscope](https://openflexure.org/), built according to the **OpenFlexure Microscope HTTP API v2.10.1** specification.
 
 Designed to interface all commands available on an OpenFlexure microscope running on a **Raspberry Pi 4** with **Google Agent Development Kit (ADK)** agents, LLM-based autonomous lab assistants, and external MCP clients (Claude Code, Cursor, Antigravity).
