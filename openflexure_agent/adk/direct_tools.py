@@ -252,6 +252,14 @@ class OpenFlexureDirectTools:
         except Exception as e:
             return f"Microscope offline: {str(e)}"
 
+    async def test_microscope_readiness(self) -> Dict[str, Any]:
+        """Run a comprehensive diagnostic self-test checking camera, stage actuation (±1000 steps), sharpness, and storage."""
+        try:
+            from openflexure_agent.client.readiness import run_microscope_readiness_check
+            return await run_microscope_readiness_check(self.client)
+        except Exception as e:
+            return self._offline_error("test_microscope_readiness", e)
+
 
 def get_all_direct_tools(client: Optional[OpenFlexureClient] = None) -> List[Callable]:
     """Get all direct Python tool functions ready to pass into Google ADK Agent(tools=[...])."""
@@ -271,4 +279,5 @@ def get_all_direct_tools(client: Optional[OpenFlexureClient] = None) -> List[Cal
         tools.list_captures,
         tools.get_microscope_state,
         tools.get_microscope_logs,
+        tools.test_microscope_readiness,
     ]

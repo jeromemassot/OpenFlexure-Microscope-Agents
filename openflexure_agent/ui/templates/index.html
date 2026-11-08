@@ -179,10 +179,28 @@
               <i data-lucide="camera" class="w-4 h-4 text-teal-400"></i>
               <span>Live Camera Stream</span>
             </h3>
-            <button onclick="refreshSnapshot()" class="text-xs text-slate-400 hover:text-teal-400 flex items-center space-x-1 transition">
-              <i data-lucide="refresh-cw" id="snap-refresh-icon" class="w-3.5 h-3.5"></i>
-              <span>Refresh</span>
-            </button>
+            <div class="flex items-center space-x-2">
+              <button onclick="runMicroscopeSelfTest()" id="btn-self-test" title="Run diagnostic readiness check" class="text-xs text-slate-300 hover:text-teal-300 flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-teal-950/60 hover:bg-teal-900/70 border border-teal-700/50 transition">
+                <i data-lucide="check-circle-2" id="self-test-icon" class="w-3.5 h-3.5 text-teal-400"></i>
+                <span>Self-Test</span>
+              </button>
+              <button onclick="refreshSnapshot()" class="text-xs text-slate-400 hover:text-teal-400 flex items-center space-x-1 px-2 py-1 transition">
+                <i data-lucide="refresh-cw" id="snap-refresh-icon" class="w-3.5 h-3.5"></i>
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Self-Test Diagnostics Card (Appears during/after self-test) -->
+          <div id="self-test-card" class="hidden mb-3 p-3 bg-slate-950 border border-teal-500/30 rounded-xl text-xs space-y-2">
+            <div class="flex items-center justify-between font-semibold text-teal-300">
+              <span class="flex items-center space-x-1.5">
+                <span id="self-test-icon-badge">🔬</span>
+                <span id="self-test-title">Readiness Check</span>
+              </span>
+              <span id="self-test-score" class="text-[10px] bg-teal-900/60 border border-teal-700/50 text-teal-300 px-2 py-0.5 rounded-full font-mono">Running...</span>
+            </div>
+            <div id="self-test-checklist" class="space-y-1 text-[11px] text-slate-300 font-mono"></div>
           </div>
 
           <div class="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-800 flex items-center justify-center group">

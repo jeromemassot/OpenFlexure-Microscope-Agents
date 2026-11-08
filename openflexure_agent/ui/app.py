@@ -355,6 +355,34 @@ async def execute_quick_action(req: MicroscopeActionRequest):
         await client.aclose()
 
 
+# --- Self-Test & Readiness Routine ---
+
+_latest_self_test: Optional[Dict[str, Any]] = None
+
+
+@app.get("/api/microscope/self-test")
+async def get_self_test_status():
+    """Get the status of the microscope readiness check for this session."""
+    return {
+        "has_run": _latest_self_test is not None,
+        "latest": _latest_self_test,
+    }
+
+
+@app.post("/api/microscope/self-test")
+async def run_self_test():
+    """Execute the full microscope readiness self-test routine."""
+    global _latest_self_test
+    client = get_client()
+    try:
+        from openflexure_agent.client.readiness import run_microscope_readiness_check
+        result = await run_microscope_readiness_check(client)
+        _latest_self_test = result
+        return result
+    finally:
+        await client.aclose()
+
+
 # --- 4. Google ADK Agent Console ---
 
 @app.post("/api/agent/chat")

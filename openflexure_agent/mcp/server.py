@@ -267,6 +267,12 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         """Fetch the recent system log buffer from the microscope Raspberry Pi."""
         return await api_client.system.get_logs()
 
+    @server.tool()
+    async def test_microscope_readiness() -> Dict[str, Any]:
+        """Run a diagnostic self-test checking camera stream, stage actuation (±1000 steps), sharpness, and storage."""
+        from openflexure_agent.client.readiness import run_microscope_readiness_check
+        return await run_microscope_readiness_check(api_client)
+
     # =========================================================================
     # Resources
     # =========================================================================

@@ -16,6 +16,8 @@ from openflexure_agent.client.models import (
     TileScanArgs,
 )
 
+from openflexure_agent.client.readiness import run_microscope_readiness_check
+
 __all__ = [
     "OpenFlexureClient",
     "OpenFlexureAPIError",
@@ -28,4 +30,5 @@ __all__ = [
     "BasicCaptureArgs",
     "CaptureMetadata",
     "TileScanArgs",
+    "run_microscope_readiness_check",
 ]

@@ -135,3 +135,20 @@ async def test_verify_credentials_endpoint(ui_client):
     assert "valid" in data
     assert data["valid"] is False
     assert "error" in data or "message" in data
+
+
+@pytest.mark.asyncio
+async def test_self_test_endpoints(ui_client):
+    # GET self-test status
+    get_resp = await ui_client.get("/api/microscope/self-test")
+    assert get_resp.status_code == 200
+    assert "has_run" in get_resp.json()
+
+    # POST self-test execution
+    post_resp = await ui_client.post("/api/microscope/self-test")
+    assert post_resp.status_code == 200
+    data = post_resp.json()
+    assert "ready" in data
+    assert "score" in data
+    assert "checks" in data
+    assert len(data["checks"]) >= 5

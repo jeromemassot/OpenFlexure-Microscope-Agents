@@ -7,6 +7,8 @@ let currentModel = "gemini-2.5-flash";
 let currentAuthMode = "studio";
 let isPolling = true;
 let currentTheme = "system";
+let sessionSelfTestRun = false;
+let isSelfTesting = false;
 
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
@@ -332,6 +334,12 @@ async function refreshMicroscopeState(silent = false) {
         const pct = Math.min(100, Math.max(0, data.sharpness));
         document.getElementById("sharpness-bar").style.width = pct + "%";
       }
+
+      // Trigger automatic readiness self-test on first connection in this session
+      if (!sessionSelfTestRun && !isSelfTesting) {
+        sessionSelfTestRun = true;
+        runMicroscopeSelfTest(true);
+      }
     } else {
       badge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800/90 border border-slate-700 text-slate-300";
       badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Microscope: Offline (Chat Enabled)</span>';
@@ -339,6 +347,100 @@ async function refreshMicroscopeState(silent = false) {
     }
   } catch (err) {
     if (!silent) console.error("Error refreshing microscope state:", err);
+  }
+}
+
+async function runMicroscopeSelfTest(automatic = false) {
+  if (isSelfTesting) return;
+  isSelfTesting = true;
+
+  const btn = document.getElementById("btn-self-test");
+  const icon = document.getElementById("self-test-icon");
+  const card = document.getElementById("self-test-card");
+  const scoreBadge = document.getElementById("self-test-score");
+  const checklist = document.getElementById("self-test-checklist");
+
+  if (btn) btn.disabled = true;
+  if (icon) icon.classList.add("animate-spin");
+  if (card) card.classList.remove("hidden");
+  if (scoreBadge) {
+    scoreBadge.className = "text-[10px] bg-amber-950/80 border border-amber-700/50 text-amber-300 px-2 py-0.5 rounded-full font-mono animate-pulse";
+    scoreBadge.textContent = "Testing subsystems...";
+  }
+  if (checklist) {
+    checklist.innerHTML = `
+      <div class="text-amber-400">⏳ Testing controller, camera, stage (±1000 steps), and optics...</div>
+    `;
+  }
+
+  try {
+    const res = await fetch("/api/microscope/self-test", { method: "POST" });
+    const data = await res.json();
+
+    if (scoreBadge) {
+      if (data.ready) {
+        scoreBadge.className = "text-[10px] bg-emerald-950/80 border border-emerald-700/50 text-emerald-300 px-2 py-0.5 rounded-full font-mono";
+        scoreBadge.textContent = `${data.score} Passed (${data.total_latency_ms}ms)`;
+      } else {
+        scoreBadge.className = "text-[10px] bg-rose-950/80 border border-rose-700/50 text-rose-300 px-2 py-0.5 rounded-full font-mono";
+        scoreBadge.textContent = `${data.score} Passed (Warnings)`;
+      }
+    }
+
+    if (checklist && data.checks) {
+      checklist.innerHTML = data.checks
+        .map(
+          c => `
+          <div class="flex items-start space-x-1.5 leading-snug">
+            <span>${c.passed ? "✅" : "❌"}</span>
+            <span class="text-slate-200 font-semibold">${c.name}:</span>
+            <span class="text-slate-400">${escapeHtml(c.details)}</span>
+            <span class="text-slate-500 text-[10px]">(${c.latency_ms}ms)</span>
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    // Append notification card in AI Operator Chat
+    const messagesContainer = document.getElementById("chat-messages");
+    if (messagesContainer) {
+      const selfTestHtml = `
+        <div class="flex space-x-3">
+          <div class="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center shrink-0">
+            <i data-lucide="check-check" class="w-4 h-4 text-emerald-400"></i>
+          </div>
+          <div class="bg-slate-900 border border-emerald-700/40 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-medium text-emerald-400 text-xs">Microscope Readiness Self-Test (${automatic ? "Session Startup" : "Manual Check"})</span>
+              <span class="text-[10px] text-emerald-300 font-mono bg-emerald-950/80 px-2 py-0.5 rounded-full border border-emerald-700/50">${data.score} Passed</span>
+            </div>
+            <p class="text-slate-200 text-xs">${escapeHtml(data.message)}</p>
+            <div class="mt-2.5 space-y-1 text-[11px] font-mono text-slate-300 bg-slate-950/80 p-2.5 rounded-xl border border-slate-800">
+              ${data.checks.map(c => `<div>${c.passed ? "✅" : "❌"} <strong class="text-slate-200">${c.name}</strong>: ${escapeHtml(c.details)} <span class="text-slate-500">(${c.latency_ms}ms)</span></div>`).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+      messagesContainer.insertAdjacentHTML("beforeend", selfTestHtml);
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    refreshMicroscopeState(true);
+    refreshSnapshot();
+  } catch (err) {
+    if (scoreBadge) {
+      scoreBadge.className = "text-[10px] bg-rose-950/80 border border-rose-700/50 text-rose-300 px-2 py-0.5 rounded-full font-mono";
+      scoreBadge.textContent = "Self-Test Error";
+    }
+    if (checklist) {
+      checklist.innerHTML = `<div class="text-rose-400">Error running self-test: ${escapeHtml(err.message)}</div>`;
+    }
+  } finally {
+    isSelfTesting = false;
+    if (btn) btn.disabled = false;
+    if (icon) icon.classList.remove("animate-spin");
   }
 }
 
