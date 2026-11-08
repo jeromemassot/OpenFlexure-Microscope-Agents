@@ -446,18 +446,18 @@ async function runMicroscopeSelfTest(automatic = false) {
     const messagesContainer = document.getElementById("chat-messages");
     if (messagesContainer) {
       const selfTestHtml = `
-        <div class="flex space-x-3">
+        <div class="flex space-x-3 max-w-full">
           <div class="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center shrink-0">
             <i data-lucide="check-check" class="w-4 h-4 text-emerald-400"></i>
           </div>
-          <div class="bg-slate-900 border border-emerald-700/40 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+          <div class="bg-slate-900 border border-emerald-700/40 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
             <div class="flex items-center justify-between mb-1">
               <span class="font-medium text-emerald-400 text-xs">Microscope Readiness Self-Test (${automatic ? "Session Startup" : "Manual Check"})</span>
               <span class="text-[10px] text-emerald-300 font-mono bg-emerald-950/80 px-2 py-0.5 rounded-full border border-emerald-700/50">${data.score} Passed</span>
             </div>
-            <p class="text-slate-200 text-xs">${escapeHtml(data.message)}</p>
-            <div class="mt-2.5 space-y-1 text-[11px] font-mono text-slate-300 bg-slate-950/80 p-2.5 rounded-xl border border-slate-800">
-              ${data.checks.map(c => `<div>${c.passed ? "✅" : "❌"} <strong class="text-slate-200">${c.name}</strong>: ${escapeHtml(c.details)} <span class="text-slate-500">(${c.latency_ms}ms)</span></div>`).join("")}
+            <p class="text-slate-200 text-xs break-words">${escapeHtml(data.message)}</p>
+            <div class="mt-2.5 space-y-1 text-[11px] font-mono text-slate-300 bg-slate-950/80 p-2.5 rounded-xl border border-slate-800 break-words break-all">
+              ${data.checks.map(c => `<div class="break-words break-all">${c.passed ? "✅" : "❌"} <strong class="text-slate-200">${c.name}</strong>: ${escapeHtml(c.details)} <span class="text-slate-500">(${c.latency_ms}ms)</span></div>`).join("")}
             </div>
           </div>
         </div>
@@ -690,11 +690,11 @@ function clearChat() {
   currentSessionId = "session_" + Date.now();
   const container = document.getElementById("chat-messages");
   container.innerHTML = `
-    <div class="flex space-x-3">
+    <div class="flex space-x-3 max-w-full">
       <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
         <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
       </div>
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
         <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Operator</p>
         <p class="text-slate-300">New session started. To verify that all microscope subsystems, camera stream, and stage actuators are ready, would you like me to run the readiness test routine?</p>
         <div class="mt-3 flex items-center space-x-2">
@@ -721,8 +721,8 @@ async function handleChatSubmit(e) {
 
   // 1. Append User Message Bubble
   const userHtml = `
-    <div class="flex justify-end space-x-3">
-      <div class="bg-teal-600 text-slate-950 font-medium rounded-2xl rounded-tr-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+    <div class="flex justify-end space-x-3 max-w-full">
+      <div class="bg-teal-600 text-slate-950 font-medium rounded-2xl rounded-tr-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 break-words whitespace-pre-wrap">
         ${escapeHtml(message)}
       </div>
     </div>
@@ -734,11 +734,11 @@ async function handleChatSubmit(e) {
   // 2. Loading Placeholder
   const loadingId = "msg-" + Date.now();
   const loadingHtml = `
-    <div id="${loadingId}" class="flex space-x-3">
+    <div id="${loadingId}" class="flex space-x-3 max-w-full">
       <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
         <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
       </div>
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-slate-400 flex items-center space-x-2">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-slate-400 flex items-center space-x-2 min-w-0">
         <span class="w-2 h-2 rounded-full bg-teal-400 animate-ping"></span>
         <span>Operator reasoning and executing tools...</span>
       </div>
@@ -769,25 +769,51 @@ async function handleChatSubmit(e) {
     let toolCallsHtml = "";
     if (data.tool_calls && data.tool_calls.length > 0) {
       toolCallsHtml = `
-        <div class="my-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs font-mono space-y-1">
+        <div class="my-2.5 p-3 rounded-xl bg-slate-950/90 border border-slate-800 text-xs font-mono space-y-2 overflow-hidden break-words break-all">
           <div class="text-[10px] uppercase text-teal-400 font-bold tracking-wider">Executed Tool Calls:</div>
-          ${data.tool_calls.map(tc => `<div>• <span class="text-amber-400">${tc.name}</span>(${JSON.stringify(tc.args || tc.response || {})})</div>`).join("")}
+          ${data.tool_calls.map(tc => {
+            const isCall = tc.type === "call";
+            const payload = tc.args || tc.response || {};
+            const payloadStr = JSON.stringify(payload, null, 2);
+            const isLarge = payloadStr.length > 80;
+            if (isLarge) {
+              return `
+                <details class="group bg-slate-900/60 rounded-lg p-2 border border-slate-800/80">
+                  <summary class="cursor-pointer text-amber-400 hover:text-amber-300 font-semibold flex items-center justify-between select-none">
+                    <span class="flex items-center space-x-1.5 break-all">
+                      <span>${isCall ? "→ Call:" : "← Result:"}</span>
+                      <span class="text-teal-300">${escapeHtml(tc.name)}</span>
+                    </span>
+                    <span class="text-[10px] text-slate-500 font-normal group-open:hidden">▶ view details</span>
+                    <span class="text-[10px] text-slate-500 font-normal hidden group-open:inline">▼ hide</span>
+                  </summary>
+                  <pre class="mt-2 p-2 bg-slate-950 rounded text-[10px] text-slate-300 overflow-x-auto whitespace-pre-wrap break-all border border-slate-800 leading-normal">${escapeHtml(payloadStr)}</pre>
+                </details>
+              `;
+            }
+            return `
+              <div class="break-words break-all text-[11px] leading-relaxed">
+                <span class="${isCall ? 'text-amber-400' : 'text-emerald-400'} font-semibold">${isCall ? '→' : '←'} ${escapeHtml(tc.name)}</span>
+                <span class="text-slate-400 font-mono">(${escapeHtml(JSON.stringify(payload))})</span>
+              </div>
+            `;
+          }).join("")}
         </div>
       `;
     }
 
     const agentHtml = `
-      <div class="flex space-x-3">
+      <div class="flex space-x-3 max-w-full">
         <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
           <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
         </div>
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
           <div class="flex items-center justify-between mb-1">
             <span class="font-medium text-teal-400 text-xs">OpenFlexure AI Operator</span>
             <span class="text-[10px] text-slate-500 font-mono">${data.model_used || currentModel}</span>
           </div>
           ${toolCallsHtml}
-          <div class="text-slate-200 whitespace-pre-wrap">${formatMarkdown(data.response)}</div>
+          <div class="text-slate-200 whitespace-pre-wrap break-words leading-relaxed">${formatMarkdown(data.response)}</div>
         </div>
       </div>
     `;
@@ -800,12 +826,12 @@ async function handleChatSubmit(e) {
     const loadingEl = document.getElementById(loadingId);
     if (loadingEl) {
       loadingEl.outerHTML = `
-        <div class="flex space-x-3">
+        <div class="flex space-x-3 max-w-full">
           <div class="w-8 h-8 rounded-lg bg-rose-500/20 border border-rose-500/30 flex items-center justify-center shrink-0">
             <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-400"></i>
           </div>
-          <div class="bg-rose-950/50 border border-rose-800/80 text-rose-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm">
-            Error contacting agent: ${err.message}
+          <div class="bg-rose-950/50 border border-rose-800/80 text-rose-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm min-w-0 break-words">
+            Error contacting agent: ${escapeHtml(err.message)}
           </div>
         </div>
       `;
@@ -820,8 +846,12 @@ async function handleChatSubmit(e) {
 function formatMarkdown(text) {
   if (!text) return "";
   let formatted = escapeHtml(text);
-  formatted = formatted.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-  formatted = formatted.replace(/`([^`]+)`/g, '<code class="bg-slate-950 px-1 py-0.5 rounded text-teal-300 font-mono text-[11px]">$1</code>');
+  // Bold: **text**
+  formatted = formatted.replace(/\*\*(.*?)\*\*/g, '<strong class="font-semibold text-slate-100">$1</strong>');
+  // Inline code: `code`
+  formatted = formatted.replace(/`([^`]+)`/g, '<code class="bg-slate-950 px-1.5 py-0.5 rounded text-teal-300 font-mono text-[11px] break-all border border-slate-800">$1</code>');
+  // Bullet items at beginning of line
+  formatted = formatted.replace(/^[*-]\s+(.+)$/gm, '• $1');
   return formatted;
 }
 

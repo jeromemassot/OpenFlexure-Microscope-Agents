@@ -92,7 +92,7 @@
     <!-- ================================================================= -->
     <div id="tab-agent" class="tab-pane active h-full flex flex-col lg:flex-row">
       <!-- Left: Chat Stream & Input -->
-      <div class="flex-1 flex flex-col h-full border-r border-slate-800">
+      <div class="flex-1 flex flex-col h-full border-r border-slate-800 min-w-0">
         <!-- Agent Top Bar -->
         <div class="px-6 py-3 bg-slate-900/50 border-b border-slate-800 flex items-center justify-between">
           <div class="flex items-center space-x-4">
@@ -130,13 +130,13 @@
         </div>
 
         <!-- Chat Messages Container -->
-        <div id="chat-messages" class="flex-1 p-6 overflow-y-auto space-y-4">
+        <div id="chat-messages" class="flex-1 p-6 overflow-y-auto overflow-x-hidden space-y-4 min-w-0">
           <!-- Initial Welcome Message -->
-          <div class="flex space-x-3">
+          <div class="flex space-x-3 max-w-full">
             <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
               <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
             </div>
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-2xl text-sm leading-relaxed shadow-sm">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
               <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Operator</p>
               <p class="text-slate-300">
                 Hello! I am ready to operate the OpenFlexure microscope. To confirm that the microscope hardware, camera stream, and stage actuators are operating properly for this session, I recommend running the diagnostic readiness self-test.
