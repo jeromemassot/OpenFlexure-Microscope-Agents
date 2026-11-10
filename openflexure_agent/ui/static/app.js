@@ -143,6 +143,9 @@ async function loadSettings() {
       updateModelBadge(data.default_gemini_model);
     }
 
+    currentMicroscopeBaseUrl = data.base_url || "http://microscope.local:5000";
+    initCameraFeed();
+
     if (data.google_genai_use_vertexai) {
       setAuthMode("vertex");
     } else {
@@ -484,8 +487,29 @@ async function runMicroscopeSelfTest(automatic = false) {
   }
 }
 
+let currentMicroscopeBaseUrl = "http://microscope.local:5000";
 let cameraMode = "stream"; // "stream" | "snapshot"
+let streamFallbackToProxy = false;
 let streamReconnectTimer = null;
+
+function getStreamUrl() {
+  if (streamFallbackToProxy) {
+    return "/api/microscope/stream?t=" + Date.now();
+  }
+  const base = (currentMicroscopeBaseUrl || "http://microscope.local:5000").replace(/\/+$/, "");
+  return `${base}/api/v2/streams/mjpeg`;
+}
+
+function initCameraFeed() {
+  const img = document.getElementById("live-snapshot-img");
+  if (!img) return;
+
+  if (cameraMode === "stream") {
+    img.src = getStreamUrl();
+  } else {
+    img.src = "/api/microscope/snapshot?t=" + Date.now();
+  }
+}
 
 function setCameraMode(mode) {
   cameraMode = mode;
@@ -499,8 +523,11 @@ function setCameraMode(mode) {
     if (streamBtn) streamBtn.className = "px-2 py-0.5 rounded text-[10px] font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30 transition";
     if (snapBtn) snapBtn.className = "px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-slate-200 transition";
     if (dot) dot.classList.remove("hidden");
-    if (label) label.textContent = "MJPEG Live Stream";
-    if (img) img.src = "/api/microscope/stream?t=" + Date.now();
+    if (label) label.textContent = streamFallbackToProxy ? "MJPEG Stream (Proxy)" : "MJPEG Live Stream";
+    if (img) {
+      streamFallbackToProxy = false;
+      img.src = getStreamUrl();
+    }
   } else {
     if (streamBtn) streamBtn.className = "px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-slate-200 transition";
     if (snapBtn) snapBtn.className = "px-2 py-0.5 rounded text-[10px] font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30 transition";
@@ -517,7 +544,8 @@ function handleStreamRefresh() {
   const img = document.getElementById("live-snapshot-img");
   if (img) {
     if (cameraMode === "stream") {
-      img.src = "/api/microscope/stream?t=" + Date.now();
+      streamFallbackToProxy = false;
+      img.src = getStreamUrl();
     } else {
       img.src = "/api/microscope/snapshot?t=" + Date.now();
     }
@@ -531,15 +559,27 @@ function handleStreamRefresh() {
 
 function onStreamError() {
   if (cameraMode !== "stream") return;
+  const img = document.getElementById("live-snapshot-img");
+  if (!img) return;
+
+  // If direct stream fails (e.g. cross-network access), try proxy
+  if (!streamFallbackToProxy) {
+    console.warn("Direct hardware stream failed, falling back to server proxy /api/microscope/stream...");
+    streamFallbackToProxy = true;
+    const label = document.getElementById("stream-mode-label");
+    if (label) label.textContent = "MJPEG Stream (Proxy)";
+    img.src = getStreamUrl();
+    return;
+  }
+
+  // If proxy also fails, show reconnect banner and retry after 2.5s
   const banner = document.getElementById("stream-reconnecting-banner");
   if (banner) banner.classList.remove("hidden");
 
   if (streamReconnectTimer) clearTimeout(streamReconnectTimer);
   streamReconnectTimer = setTimeout(() => {
-    const img = document.getElementById("live-snapshot-img");
-    if (img && cameraMode === "stream") {
-      img.src = "/api/microscope/stream?t=" + Date.now();
-    }
+    streamFallbackToProxy = false;
+    initCameraFeed();
   }, 2500);
 }
 
@@ -615,7 +655,9 @@ async function quickAction(actionName) {
     });
     const data = await res.json();
     refreshMicroscopeState();
-    refreshSnapshot();
+    if (cameraMode === "snapshot") {
+      refreshSnapshot();
+    }
   } catch (err) {
     console.error("Quick action error:", err);
   }

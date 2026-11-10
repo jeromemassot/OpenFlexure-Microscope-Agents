@@ -341,7 +341,7 @@ async def get_microscope_stream():
                 async with stream_client.stream("GET", url) as resp:
                     if resp.status_code == 200:
                         stream_worked = True
-                        async for chunk in resp.aiter_bytes(chunk_size=8192):
+                        async for chunk in resp.aiter_bytes(chunk_size=65536):
                             yield chunk
         except (asyncio.CancelledError, GeneratorExit):
             return
@@ -622,7 +622,10 @@ if STATIC_DIR.exists():
 async def serve_index():
     index_path = TEMPLATES_DIR / "index.html"
     if index_path.exists():
-        return HTMLResponse(content=index_path.read_text(encoding="utf-8"))
+        return HTMLResponse(
+            content=index_path.read_text(encoding="utf-8"),
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
     return HTMLResponse("<h1>OpenFlexure UI loading...</h1>")
 
 
