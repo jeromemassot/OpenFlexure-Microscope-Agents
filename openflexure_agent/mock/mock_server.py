@@ -8,7 +8,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 
@@ -172,6 +172,13 @@ def create_mock_app() -> FastAPI:
     @app.get("/api/v2/streams/snapshot")
     async def stream_snapshot():
         return Response(content=TEST_JPEG, media_type="image/jpeg")
+
+    @app.get("/api/v2/streams/mjpeg")
+    async def stream_mjpeg():
+        async def mock_frame_gen():
+            for _ in range(5):
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + TEST_JPEG + b"\r\n"
+        return StreamingResponse(mock_frame_gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
     @app.post("/api/v2/actions/camera/capture/")
     async def camera_capture(payload: Dict[str, Any]):

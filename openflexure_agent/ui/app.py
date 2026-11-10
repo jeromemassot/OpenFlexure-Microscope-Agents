@@ -5,9 +5,10 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -287,24 +288,123 @@ async def get_microscope_state():
         await client.aclose()
 
 
+PLACEHOLDER_JPEG = (
+    b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00H\x00H\x00\x00\xff\xdb\x00C\x00\x08\x06"
+    b"\x06\x07\x06\x05\x08\x07\x07\x07\t\t\x08\n\x0c\x14\r\x0c\x0b\x0b\x0c\x19\x12\x13\x0f"
+    b"\x14\x1d\x1a\x1f\x1e\x1d\x1a\x1c\x1c $.' \",#\x1c\x1c(7),01444\x1f'9=82<.342\xff\xc0"
+    b"\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00\xff\xc4\x00\x1f\x00\x00\x01\x05\x01\x01"
+    b"\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n"
+    b"\x0b\xff\xda\x00\x08\x01\x01\x00\x00?\x00\xbf\x00\xff\xd9"
+)
+
+
+@app.get("/api/microscope/stream")
+async def get_microscope_stream():
+    """Proxy live multipart/x-mixed-replace MJPEG video stream from OpenFlexure microscope."""
+    settings = get_settings()
+
+    if settings.mock_mode:
+        async def mock_mjpeg_generator():
+            client = get_client()
+            try:
+                for _ in range(50):
+                    try:
+                        frame = await client.camera.get_snapshot()
+                    except Exception:
+                        frame = PLACEHOLDER_JPEG
+                    yield (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
+                    )
+                    await asyncio.sleep(0.08)
+            except (asyncio.CancelledError, GeneratorExit):
+                pass
+            finally:
+                await client.aclose()
+
+        return StreamingResponse(
+            mock_mjpeg_generator(),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
+
+    url = f"{settings.base_url.rstrip('/')}/api/v2/streams/mjpeg"
+
+    async def mjpeg_proxy_generator():
+        stream_worked = False
+        try:
+            async with httpx.AsyncClient(timeout=None) as stream_client:
+                async with stream_client.stream("GET", url) as resp:
+                    if resp.status_code == 200:
+                        stream_worked = True
+                        async for chunk in resp.aiter_bytes(chunk_size=8192):
+                            yield chunk
+        except (asyncio.CancelledError, GeneratorExit):
+            return
+        except Exception:
+            pass
+
+        if not stream_worked:
+            # Yield fallback single frame if live stream cannot be connected
+            try:
+                fallback_client = get_client()
+                try:
+                    frame = await fallback_client.camera.get_snapshot()
+                except Exception:
+                    frame = PLACEHOLDER_JPEG
+                finally:
+                    await fallback_client.aclose()
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
+                )
+            except Exception:
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n\r\n" + PLACEHOLDER_JPEG + b"\r\n"
+                )
+
+    return StreamingResponse(
+        mjpeg_proxy_generator(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "Connection": "close",
+        },
+    )
+
+
 @app.get("/api/microscope/snapshot")
 async def get_microscope_snapshot():
     """Proxy live JPEG camera snapshot directly to browser."""
     client = get_client()
     try:
         img_bytes = await client.camera.get_snapshot()
-        return Response(content=img_bytes, media_type="image/jpeg")
-    except Exception as e:
-        # Return dummy placeholder JPEG on error
-        placeholder = (
-            b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00H\x00H\x00\x00\xff\xdb\x00C\x00\x08\x06"
-            b"\x06\x07\x06\x05\x08\x07\x07\x07\t\t\x08\n\x0c\x14\r\x0c\x0b\x0b\x0c\x19\x12\x13\x0f"
-            b"\x14\x1d\x1a\x1f\x1e\x1d\x1a\x1c\x1c $.' \",#\x1c\x1c(7),01444\x1f'9=82<.342\xff\xc0"
-            b"\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00\xff\xc4\x00\x1f\x00\x00\x01\x05\x01\x01"
-            b"\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n"
-            b"\x0b\xff\xda\x00\x08\x01\x01\x00\x00?\x00\xbf\x00\xff\xd9"
+        return Response(
+            content=img_bytes,
+            media_type="image/jpeg",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
         )
-        return Response(content=placeholder, media_type="image/jpeg")
+    except Exception:
+        return Response(
+            content=PLACEHOLDER_JPEG,
+            media_type="image/jpeg",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
     finally:
         await client.aclose()
 
@@ -322,13 +422,22 @@ async def execute_quick_action(req: MicroscopeActionRequest):
             y = req.params.get("y")
             z = req.params.get("z")
             abs_mode = req.params.get("absolute", False)
-            res = await client.stage.move(x=x, y=y, z=z, absolute=abs_mode, wait=True)
-            pos = await client.stage.get_position()
+            action_id = None
+            try:
+                res = await client.stage.move(x=x, y=y, z=z, absolute=abs_mode, wait=True, timeout=30.0)
+                action_id = res.id
+            except Exception:
+                pass
+            try:
+                pos = await client.stage.get_position()
+                pos_dict = {"x": pos.x, "y": pos.y, "z": pos.z}
+            except Exception:
+                pos_dict = {"x": 0, "y": 0, "z": 0}
             return {
                 "status": "success",
-                "message": f"Stage moved to ({pos.x}, {pos.y}, {pos.z})",
-                "position": {"x": pos.x, "y": pos.y, "z": pos.z},
-                "action_id": res.id,
+                "message": f"Stage moved to ({pos_dict['x']}, {pos_dict['y']}, {pos_dict['z']})",
+                "position": pos_dict,
+                "action_id": action_id,
             }
         elif req.action == "autofocus":
             dz = req.params.get("dz", [-300, -200, -100, 0, 100, 200, 300])

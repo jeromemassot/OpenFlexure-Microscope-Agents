@@ -194,17 +194,33 @@
               <span>Live Camera Stream</span>
             </h3>
             <div class="flex items-center space-x-2">
-              <button onclick="refreshSnapshot()" class="text-xs text-slate-400 hover:text-teal-400 flex items-center space-x-1 px-2 py-1 transition">
-                <i data-lucide="refresh-cw" id="snap-refresh-icon" class="w-3.5 h-3.5"></i>
+              <!-- Mode Selector -->
+              <div class="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+                <button id="cam-mode-stream" onclick="setCameraMode('stream')" class="px-2 py-0.5 rounded text-[10px] font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30 transition">Live</button>
+                <button id="cam-mode-snapshot" onclick="setCameraMode('snapshot')" class="px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-slate-200 transition">Snapshot</button>
+              </div>
+              <button id="btn-refresh-stream" onclick="handleStreamRefresh()" title="Reload camera feed" class="text-xs text-slate-400 hover:text-teal-400 flex items-center space-x-1 px-2 py-1 transition bg-slate-800/60 hover:bg-slate-800 rounded-lg">
+                <span id="snap-refresh-spinner" class="inline-flex items-center">
+                  <i data-lucide="refresh-cw" id="snap-refresh-icon" class="w-3.5 h-3.5"></i>
+                </span>
                 <span>Refresh</span>
               </button>
             </div>
           </div>
 
           <div class="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-800 flex items-center justify-center group">
-            <img id="live-snapshot-img" src="/api/microscope/snapshot" alt="Microscope Snapshot" class="w-full h-full object-contain">
-            <div id="live-snapshot-overlay" class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/70 backdrop-blur text-[10px] text-slate-300 font-mono">
-              JPEG Stream (Snapshot)
+            <img id="live-snapshot-img" src="/api/microscope/stream" alt="Live Camera Feed" class="w-full h-full object-contain" onerror="onStreamError()" onload="onStreamLoaded()">
+            <div id="live-snapshot-overlay" class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/70 backdrop-blur text-[10px] text-slate-300 font-mono flex items-center space-x-1.5">
+              <span id="stream-live-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span id="stream-mode-label">MJPEG Live Stream</span>
+            </div>
+            <!-- Auto-reconnect overlay -->
+            <div id="stream-reconnecting-banner" class="hidden absolute inset-0 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center space-y-2 text-slate-300 text-xs">
+              <span class="inline-flex items-center text-teal-400 animate-spin">
+                <i data-lucide="loader-2" class="w-6 h-6"></i>
+              </span>
+              <span>Reconnecting video stream...</span>
+              <button onclick="handleStreamRefresh()" class="mt-2 px-2.5 py-1 bg-teal-500/20 text-teal-300 border border-teal-500/40 rounded-lg text-xs hover:bg-teal-500/30">Retry Now</button>
             </div>
           </div>
         </div>

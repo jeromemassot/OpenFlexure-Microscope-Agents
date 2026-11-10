@@ -101,6 +101,11 @@ async def test_microscope_quick_actions(ui_client):
     assert snap_resp.status_code == 200
     assert snap_resp.headers["content-type"] == "image/jpeg"
 
+    # Live Stream
+    stream_resp = await ui_client.get("/api/microscope/stream")
+    assert stream_resp.status_code == 200
+    assert "multipart/x-mixed-replace" in stream_resp.headers["content-type"]
+
 
 @pytest.mark.asyncio
 async def test_agent_chat_endpoint(ui_client):

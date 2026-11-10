@@ -484,16 +484,78 @@ async function runMicroscopeSelfTest(automatic = false) {
   }
 }
 
-function refreshSnapshot() {
-  const icon = document.getElementById("snap-refresh-icon");
-  if (icon) icon.classList.add("animate-spin");
+let cameraMode = "stream"; // "stream" | "snapshot"
+let streamReconnectTimer = null;
+
+function setCameraMode(mode) {
+  cameraMode = mode;
+  const streamBtn = document.getElementById("cam-mode-stream");
+  const snapBtn = document.getElementById("cam-mode-snapshot");
+  const dot = document.getElementById("stream-live-dot");
+  const label = document.getElementById("stream-mode-label");
+  const img = document.getElementById("live-snapshot-img");
+
+  if (mode === "stream") {
+    if (streamBtn) streamBtn.className = "px-2 py-0.5 rounded text-[10px] font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30 transition";
+    if (snapBtn) snapBtn.className = "px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-slate-200 transition";
+    if (dot) dot.classList.remove("hidden");
+    if (label) label.textContent = "MJPEG Live Stream";
+    if (img) img.src = "/api/microscope/stream?t=" + Date.now();
+  } else {
+    if (streamBtn) streamBtn.className = "px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-slate-200 transition";
+    if (snapBtn) snapBtn.className = "px-2 py-0.5 rounded text-[10px] font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30 transition";
+    if (dot) dot.classList.add("hidden");
+    if (label) label.textContent = "JPEG Snapshot";
+    if (img) img.src = "/api/microscope/snapshot?t=" + Date.now();
+  }
+}
+
+function handleStreamRefresh() {
+  const spinner = document.getElementById("snap-refresh-spinner");
+  if (spinner) spinner.classList.add("animate-spin");
 
   const img = document.getElementById("live-snapshot-img");
-  img.src = "/api/microscope/snapshot?t=" + new Date().getTime();
+  if (img) {
+    if (cameraMode === "stream") {
+      img.src = "/api/microscope/stream?t=" + Date.now();
+    } else {
+      img.src = "/api/microscope/snapshot?t=" + Date.now();
+    }
+  }
 
   setTimeout(() => {
-    if (icon) icon.classList.remove("animate-spin");
+    const curSpinner = document.getElementById("snap-refresh-spinner");
+    if (curSpinner) curSpinner.classList.remove("animate-spin");
   }, 600);
+}
+
+function onStreamError() {
+  if (cameraMode !== "stream") return;
+  const banner = document.getElementById("stream-reconnecting-banner");
+  if (banner) banner.classList.remove("hidden");
+
+  if (streamReconnectTimer) clearTimeout(streamReconnectTimer);
+  streamReconnectTimer = setTimeout(() => {
+    const img = document.getElementById("live-snapshot-img");
+    if (img && cameraMode === "stream") {
+      img.src = "/api/microscope/stream?t=" + Date.now();
+    }
+  }, 2500);
+}
+
+function onStreamLoaded() {
+  const banner = document.getElementById("stream-reconnecting-banner");
+  if (banner) banner.classList.add("hidden");
+  if (streamReconnectTimer) {
+    clearTimeout(streamReconnectTimer);
+    streamReconnectTimer = null;
+  }
+}
+
+function refreshSnapshot() {
+  if (cameraMode === "snapshot") {
+    handleStreamRefresh();
+  }
 }
 
 let currentJogStep = 5000;
@@ -536,7 +598,9 @@ async function jogMove(dx, dy, dz) {
       document.getElementById("pos-y").textContent = data.position.y;
       document.getElementById("pos-z").textContent = data.position.z;
     }
-    refreshSnapshot();
+    if (cameraMode === "snapshot") {
+      refreshSnapshot();
+    }
   } catch (err) {
     console.error("Jog move error:", err);
   }
