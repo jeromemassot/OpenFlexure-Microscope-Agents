@@ -1,7 +1,8 @@
 """Direct Google ADK Tool functions for OpenFlexure Microscope control."""
 
 from typing import Any, Callable, Dict, List, Optional
-from openflexure_agent.client.api_client import OpenFlexureClient
+import httpx
+from openflexure_agent.client.api_client import OpenFlexureAPIError, OpenFlexureClient
 
 
 class OpenFlexureDirectTools:
@@ -10,17 +11,37 @@ class OpenFlexureDirectTools:
     def __init__(self, client: Optional[OpenFlexureClient] = None):
         self.client = client or OpenFlexureClient()
 
-    def _offline_error(self, tool_name: str, err: Exception) -> Dict[str, Any]:
-        """Graceful response returned to the LLM agent when microscope hardware is unreachable."""
+    def _handle_error(self, tool_name: str, err: Exception) -> Dict[str, Any]:
+        """Graceful error response returned to the LLM agent.
+
+        Distinguishes between true connectivity failures (hardware offline/unreachable)
+        and operational errors (e.g. action failures, validation errors) when the microscope is online.
+        """
+        is_conn = (
+            isinstance(err, (httpx.ConnectError, httpx.ConnectTimeout, httpx.NetworkError))
+            or (err.__cause__ and isinstance(err.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.NetworkError)))
+            or (isinstance(err, OpenFlexureAPIError) and "Connection error" in str(err))
+        )
+        if is_conn:
+            return {
+                "status": "hardware_offline",
+                "tool": tool_name,
+                "error": f"Microscope hardware is currently offline or unreachable at {self.client.base_url} ({str(err)}).",
+                "message": (
+                    "Hardware is not connected. Inform the user gracefully. "
+                    "You can continue answering questions, planning protocols, or suggest enabling Mock Mode in Settings."
+                ),
+            }
         return {
-            "status": "hardware_offline",
+            "status": "error",
             "tool": tool_name,
-            "error": f"Microscope hardware is currently offline or unreachable at {self.client.base_url} ({str(err)}).",
-            "message": (
-                "Hardware is not connected. Inform the user gracefully. "
-                "You can continue answering questions, planning protocols, or suggest enabling Mock Mode in Settings."
-            ),
+            "error": f"Tool '{tool_name}' failed during execution: {str(err)}",
+            "message": f"Action failed: {str(err)}. The microscope is online, but the action did not complete successfully.",
         }
+
+    def _offline_error(self, tool_name: str, err: Exception) -> Dict[str, Any]:
+        """Backward-compatible error handler."""
+        return self._handle_error(tool_name, err)
 
     # --- Stage Tools ---
 

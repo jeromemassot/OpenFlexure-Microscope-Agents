@@ -77,3 +77,47 @@ def test_adk_agent_instantiation(mock_client):
         client=mock_client,
     )
     assert scanner.name == "scanner_specialist"
+
+
+def test_action_status_flexible_output():
+    from openflexure_agent.client.models import ActionStatus
+
+    # Autofocus returning list of lists
+    raw_af = {
+        "id": "af-123",
+        "action": "org.openflexure.autofocus/autofocus",
+        "status": "completed",
+        "output": [[8000, 8050, 8100], [2400.1, 2500.5, 2300.2]],
+        "data": [1, 2, 3],
+        "log": ["Started autofocus", "Finished autofocus"],
+    }
+    status = ActionStatus.model_validate(raw_af)
+    assert status.status == "completed"
+    assert isinstance(status.output, list)
+    assert status.output[0] == [8000, 8050, 8100]
+    assert status.log == ["Started autofocus", "Finished autofocus"]
+
+
+def test_direct_tools_error_handling(mock_client):
+    import httpx
+    from openflexure_agent.client.api_client import OpenFlexureAPIError
+
+    tools = OpenFlexureDirectTools(client=mock_client)
+
+    # True connection error
+    conn_err = httpx.ConnectError("Connection refused")
+    offline_res = tools._handle_error("run_autofocus", conn_err)
+    assert offline_res["status"] == "hardware_offline"
+    assert "offline or unreachable" in offline_res["error"]
+
+    # Wrapped connection error
+    api_conn_err = OpenFlexureAPIError("Connection error on POST /api: Connection refused")
+    offline_res2 = tools._handle_error("run_autofocus", api_conn_err)
+    assert offline_res2["status"] == "hardware_offline"
+
+    # Operational/Validation error
+    val_err = ValueError("Invalid autofocus step parameter")
+    error_res = tools._handle_error("run_autofocus", val_err)
+    assert error_res["status"] == "error"
+    assert "Invalid autofocus step parameter" in error_res["error"]
+    assert "The microscope is online" in error_res["message"]
