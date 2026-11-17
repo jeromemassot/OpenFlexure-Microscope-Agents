@@ -26,6 +26,17 @@ class ActionExecutionError(OpenFlexureAPIError):
     """Raised when an action finishes with an error status."""
 
 
+_shared_mock_app = None
+
+
+def get_shared_mock_app():
+    global _shared_mock_app
+    if _shared_mock_app is None:
+        from openflexure_agent.mock.mock_server import create_mock_app
+        _shared_mock_app = create_mock_app()
+    return _shared_mock_app
+
+
 class OpenFlexureClient:
     """HTTP API Client for interacting with the OpenFlexure Microscope server."""
 
@@ -72,11 +83,19 @@ class OpenFlexureClient:
     def http(self) -> httpx.AsyncClient:
         """Get or initialize async httpx client."""
         if self._async_client is None or self._async_client.is_closed:
-            self._async_client = httpx.AsyncClient(
-                base_url=self.base_url,
-                timeout=httpx.Timeout(self.timeout, connect=5.0),
-                headers={"Accept": "application/json"},
-            )
+            if self.settings.mock_mode:
+                self._async_client = httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=get_shared_mock_app()),
+                    base_url="http://test",
+                    timeout=httpx.Timeout(self.timeout, connect=5.0),
+                    headers={"Accept": "application/json"},
+                )
+            else:
+                self._async_client = httpx.AsyncClient(
+                    base_url=self.base_url,
+                    timeout=httpx.Timeout(self.timeout, connect=5.0),
+                    headers={"Accept": "application/json"},
+                )
         return self._async_client
 
     @property

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 try:
@@ -64,7 +65,7 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         annotations: Optional[Dict[str, Any]] = None,
         bayer: bool = False,
     ) -> Dict[str, Any]:
-        """Take a high-resolution image capture and save it to the microscope's onboard storage.
+        """Take a high-resolution image capture, save it to microscope storage, and download it locally.
 
         Args:
             filename: Target basename for the file (without extension).
@@ -79,11 +80,30 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             bayer=bayer,
             wait=True,
         )
-        return {
+        local_path = None
+        if action.output and isinstance(action.output, dict):
+            cid = action.output.get("id")
+            cname = action.output.get("name") or (f"{filename}.jpeg" if filename and not filename.endswith(".jpeg") else "capture.jpeg")
+            if cid:
+                try:
+                    img_bytes = await api_client.captures.download(cid, cname)
+                    save_dir = Path(api_client.settings.default_capture_dir).expanduser()
+                    save_dir.mkdir(parents=True, exist_ok=True)
+                    dest_file = save_dir / cname
+                    dest_file.write_bytes(img_bytes)
+                    local_path = str(dest_file.resolve())
+                except Exception:
+                    pass
+
+        res = {
             "status": "completed",
             "action_id": action.id,
             "output": action.output,
         }
+        if local_path:
+            res["local_path"] = local_path
+            res["saved_locally"] = True
+        return res
 
     @server.tool()
     async def capture_ram_image() -> str:

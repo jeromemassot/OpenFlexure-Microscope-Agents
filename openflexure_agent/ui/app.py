@@ -57,6 +57,7 @@ class EnvUpdateRequest(BaseModel):
     google_cloud_location: Optional[str] = Field(default="us-central1")
     google_application_credentials: Optional[str] = None
     default_gemini_model: str = Field(default="gemini-2.5-flash")
+    default_capture_dir: str = Field(default="captures")
 
 
 class CredentialVerifyRequest(BaseModel):
@@ -112,6 +113,7 @@ async def get_env_settings():
         "action_timeout_seconds": s.action_timeout_seconds,
         "action_poll_interval_seconds": s.action_poll_interval_seconds,
         "mock_mode": s.mock_mode,
+        "default_capture_dir": s.default_capture_dir,
         "google_api_key": s.google_api_key or "",
         "google_api_key_masked": masked_key,
         "has_api_key": bool(s.google_api_key),
@@ -131,6 +133,7 @@ async def update_env_settings(req: EnvUpdateRequest):
         OPENFLEXURE_TIMEOUT_SECONDS=req.timeout_seconds,
         OPENFLEXURE_ACTION_TIMEOUT_SECONDS=req.action_timeout_seconds,
         OPENFLEXURE_MOCK_MODE=req.mock_mode,
+        OPENFLEXURE_DEFAULT_CAPTURE_DIR=req.default_capture_dir,
         GOOGLE_API_KEY=req.google_api_key if req.google_api_key else None,
         GOOGLE_GENAI_USE_VERTEXAI=req.google_genai_use_vertexai,
         GOOGLE_CLOUD_PROJECT=req.google_cloud_project if req.google_cloud_project else None,
@@ -452,11 +455,30 @@ async def execute_quick_action(req: MicroscopeActionRequest):
         elif req.action == "capture":
             fname = req.params.get("filename", f"manual_{int(time.time())}")
             res = await client.camera.capture(filename=fname, wait=True)
+            local_path = None
+            if res.output and isinstance(res.output, dict):
+                cid = res.output.get("id")
+                cname = res.output.get("name") or (f"{fname}.jpeg" if not fname.endswith(".jpeg") else fname)
+                if cid:
+                    try:
+                        img_bytes = await client.captures.download(cid, cname)
+                        save_dir = Path(client.settings.default_capture_dir).expanduser()
+                        save_dir.mkdir(parents=True, exist_ok=True)
+                        dest_file = save_dir / cname
+                        dest_file.write_bytes(img_bytes)
+                        local_path = str(dest_file.resolve())
+                    except Exception:
+                        pass
+            msg = f"Capture '{fname}' completed"
+            if local_path:
+                msg += f" and saved to {local_path}"
             return {
                 "status": "success",
-                "message": f"Capture '{fname}' completed",
+                "message": msg,
                 "output": res.output,
                 "action_id": res.id,
+                "local_path": local_path,
+                "saved_locally": bool(local_path),
             }
         else:
             raise HTTPException(status_code=400, detail=f"Unknown action: {req.action}")

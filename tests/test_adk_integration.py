@@ -1,6 +1,7 @@
 """Tests for Google ADK Agent integration."""
 
 import pytest
+from pathlib import Path
 from httpx import ASGITransport, AsyncClient
 from openflexure_agent.adk.direct_tools import OpenFlexureDirectTools, get_all_direct_tools
 from openflexure_agent.adk.agent import (
@@ -46,6 +47,9 @@ async def test_direct_tools_execution(mock_client):
     # Capture
     cap_res = await tools.capture_image(filename="adk_capture")
     assert cap_res["status"] == "success"
+    assert cap_res.get("saved_locally") is True
+    assert "local_path" in cap_res
+    assert Path(cap_res["local_path"]).exists()
 
     # List captures
     captures = await tools.list_captures()

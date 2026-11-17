@@ -1,5 +1,6 @@
 """Direct Google ADK Tool functions for OpenFlexure Microscope control."""
 
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import httpx
 from openflexure_agent.client.api_client import OpenFlexureAPIError, OpenFlexureClient
@@ -96,7 +97,7 @@ class OpenFlexureDirectTools:
         annotations: Optional[Dict[str, Any]] = None,
         bayer: bool = False,
     ) -> Dict[str, Any]:
-        """Take a high-resolution image capture and save it to microscope storage.
+        """Take a high-resolution image capture, save it to microscope storage, and download it locally.
 
         Args:
             filename: Target basename for the image (without extension).
@@ -112,11 +113,30 @@ class OpenFlexureDirectTools:
                 bayer=bayer,
                 wait=True,
             )
-            return {
+            local_path = None
+            if action.output and isinstance(action.output, dict):
+                cid = action.output.get("id")
+                cname = action.output.get("name") or (f"{filename}.jpeg" if filename and not filename.endswith(".jpeg") else "capture.jpeg")
+                if cid:
+                    try:
+                        img_bytes = await self.client.captures.download(cid, cname)
+                        save_dir = Path(self.client.settings.default_capture_dir).expanduser()
+                        save_dir.mkdir(parents=True, exist_ok=True)
+                        dest_file = save_dir / cname
+                        dest_file.write_bytes(img_bytes)
+                        local_path = str(dest_file.resolve())
+                    except Exception:
+                        pass
+
+            res = {
                 "status": "success",
                 "action_id": action.id,
                 "output": action.output,
             }
+            if local_path:
+                res["local_path"] = local_path
+                res["saved_locally"] = True
+            return res
         except Exception as e:
             return self._offline_error("capture_image", e)
 

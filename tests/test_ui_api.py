@@ -47,13 +47,17 @@ async def test_env_endpoints(ui_client, tmp_path, monkeypatch):
     assert "base_url" in data
     assert "google_genai_use_vertexai" in data
     assert "default_gemini_model" in data
+    assert "default_capture_dir" in data
 
-    # Test POST /api/env with Vertex AI parameters
+    custom_dir = str(tmp_path / "custom_captures")
+
+    # Test POST /api/env with Vertex AI parameters and default_capture_dir
     update_payload = {
         "base_url": "http://127.0.0.1:5000",
         "timeout_seconds": 12.0,
         "action_timeout_seconds": 90.0,
         "mock_mode": True,
+        "default_capture_dir": custom_dir,
         "google_api_key": "test-key-12345",
         "google_genai_use_vertexai": True,
         "google_cloud_project": "my-test-project",
@@ -71,6 +75,38 @@ async def test_env_endpoints(ui_client, tmp_path, monkeypatch):
     assert v_data["google_cloud_project"] == "my-test-project"
     assert v_data["google_genai_use_vertexai"] is True
     assert v_data["default_gemini_model"] == "gemini-3.8-flash"
+    assert v_data["default_capture_dir"] == custom_dir
+
+
+@pytest.mark.asyncio
+async def test_microscope_capture_action_saves_file(ui_client, tmp_path):
+    custom_dir = tmp_path / "saved_captures"
+
+    # Update env to use custom_dir and mock_mode
+    update_payload = {
+        "base_url": "http://127.0.0.1:5000",
+        "timeout_seconds": 10.0,
+        "action_timeout_seconds": 60.0,
+        "mock_mode": True,
+        "default_capture_dir": str(custom_dir),
+        "default_gemini_model": "gemini-2.5-flash",
+    }
+    await ui_client.post("/api/env", json=update_payload)
+
+    # Trigger capture action
+    cap_resp = await ui_client.post(
+        "/api/microscope/action",
+        json={"action": "capture", "params": {"filename": "test_specimen_01"}},
+    )
+    assert cap_resp.status_code == 200
+    res_data = cap_resp.json()
+    assert res_data["status"] == "success"
+    assert res_data.get("saved_locally") is True
+
+    # Check file exists and has content
+    expected_file = custom_dir / "test_specimen_01.jpeg"
+    assert expected_file.exists()
+    assert expected_file.stat().st_size > 0
 
 
 @pytest.mark.asyncio

@@ -136,6 +136,10 @@ async function loadSettings() {
     document.getElementById("cfg-vertex-location").value = data.google_cloud_location || "us-central1";
     document.getElementById("cfg-vertex-creds").value = data.google_application_credentials || "";
 
+    if (document.getElementById("cfg-capture-dir")) {
+      document.getElementById("cfg-capture-dir").value = data.default_capture_dir || "captures";
+    }
+
     if (data.default_gemini_model) {
       document.getElementById("cfg-default-model").value = data.default_gemini_model;
       currentModel = data.default_gemini_model;
@@ -206,6 +210,7 @@ async function handleSettingsSave(e) {
     google_cloud_location: document.getElementById("cfg-vertex-location").value.trim() || "us-central1",
     google_application_credentials: document.getElementById("cfg-vertex-creds").value.trim() || null,
     default_gemini_model: document.getElementById("cfg-default-model").value,
+    default_capture_dir: document.getElementById("cfg-capture-dir") ? (document.getElementById("cfg-capture-dir").value.trim() || "captures") : "captures",
   };
 
   try {

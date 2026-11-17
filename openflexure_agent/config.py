@@ -93,6 +93,13 @@ class Settings(BaseSettings):
         description="Default Gemini model (e.g. gemini-2.5-flash, gemini-3.8-flash)",
     )
 
+    # --- Image Capture Storage ---
+    default_capture_dir: str = Field(
+        default="captures",
+        alias="OPENFLEXURE_DEFAULT_CAPTURE_DIR",
+        description="Default local directory where captured images are downloaded and saved",
+    )
+
     def save_to_env_file(self, filepath: str = ".env") -> None:
         """Write current settings to a formatted .env file and update os.environ."""
         lines = [
@@ -105,6 +112,9 @@ class Settings(BaseSettings):
             f"OPENFLEXURE_ACTION_TIMEOUT_SECONDS={self.action_timeout_seconds}",
             f"OPENFLEXURE_ACTION_POLL_INTERVAL_SECONDS={self.action_poll_interval_seconds}",
             f"OPENFLEXURE_MOCK_MODE={'true' if self.mock_mode else 'false'}",
+            "",
+            "# --- Image Capture Storage ---",
+            f"OPENFLEXURE_DEFAULT_CAPTURE_DIR={self.default_capture_dir}",
             "",
             "# --- Google AI Studio (Gemini Developer API) ---",
             f"GOOGLE_API_KEY={self.google_api_key or ''}",
@@ -126,6 +136,7 @@ class Settings(BaseSettings):
         # Apply to current process os.environ
         os.environ["OPENFLEXURE_BASE_URL"] = self.base_url
         os.environ["OPENFLEXURE_MOCK_MODE"] = "true" if self.mock_mode else "false"
+        os.environ["OPENFLEXURE_DEFAULT_CAPTURE_DIR"] = self.default_capture_dir
         if self.google_api_key:
             os.environ["GOOGLE_API_KEY"] = self.google_api_key
             os.environ["GEMINI_API_KEY"] = self.google_api_key
@@ -152,6 +163,7 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return cached application settings singleton and sync to os.environ."""
     settings = Settings()
+    os.environ["OPENFLEXURE_DEFAULT_CAPTURE_DIR"] = settings.default_capture_dir
     if settings.google_api_key:
         os.environ["GOOGLE_API_KEY"] = settings.google_api_key
         os.environ["GEMINI_API_KEY"] = settings.google_api_key
