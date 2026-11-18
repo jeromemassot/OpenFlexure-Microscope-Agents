@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from openflexure_agent.config import Settings, get_settings
+from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.mcp.server import create_mcp_server
 from openflexure_agent.ui.mcp_manager import get_mcp_manager
@@ -54,9 +54,9 @@ class EnvUpdateRequest(BaseModel):
     google_api_key: Optional[str] = None
     google_genai_use_vertexai: bool = Field(default=False)
     google_cloud_project: Optional[str] = None
-    google_cloud_location: Optional[str] = Field(default="us-central1")
+    google_cloud_location: Optional[str] = Field(default="global")
     google_application_credentials: Optional[str] = None
-    default_gemini_model: str = Field(default="gemini-2.5-flash")
+    default_gemini_model: str = Field(default="gemini-4-hydrogen")
     default_capture_dir: str = Field(default="captures")
 
 
@@ -64,7 +64,7 @@ class CredentialVerifyRequest(BaseModel):
     google_api_key: Optional[str] = None
     google_genai_use_vertexai: bool = False
     google_cloud_project: Optional[str] = None
-    google_cloud_location: Optional[str] = "us-central1"
+    google_cloud_location: Optional[str] = "global"
     google_application_credentials: Optional[str] = None
     model: Optional[str] = None
 
@@ -77,7 +77,7 @@ class MCPStartRequest(BaseModel):
 
 class AgentChatRequest(BaseModel):
     message: str
-    model: str = Field(default="gemini-2.5-flash")
+    model: str = Field(default="gemini-4-hydrogen")
     session_id: Optional[str] = Field(default="default_session")
     use_mcp: bool = Field(default=False)
 
@@ -119,9 +119,9 @@ async def get_env_settings():
         "has_api_key": bool(s.google_api_key),
         "google_genai_use_vertexai": s.google_genai_use_vertexai,
         "google_cloud_project": s.google_cloud_project or "",
-        "google_cloud_location": s.google_cloud_location or "us-central1",
+        "google_cloud_location": s.google_cloud_location or "global",
         "google_application_credentials": s.google_application_credentials or "",
-        "default_gemini_model": s.default_gemini_model,
+        "default_gemini_model": normalize_gemini_model(s.default_gemini_model),
     }
 
 
@@ -137,9 +137,9 @@ async def update_env_settings(req: EnvUpdateRequest):
         GOOGLE_API_KEY=req.google_api_key if req.google_api_key else None,
         GOOGLE_GENAI_USE_VERTEXAI=req.google_genai_use_vertexai,
         GOOGLE_CLOUD_PROJECT=req.google_cloud_project if req.google_cloud_project else None,
-        GOOGLE_CLOUD_LOCATION=req.google_cloud_location or "us-central1",
+        GOOGLE_CLOUD_LOCATION=req.google_cloud_location or "global",
         GOOGLE_APPLICATION_CREDENTIALS=req.google_application_credentials if req.google_application_credentials else None,
-        DEFAULT_GEMINI_MODEL=req.default_gemini_model,
+        DEFAULT_GEMINI_MODEL=normalize_gemini_model(req.default_gemini_model),
     )
     s.save_to_env_file()
     _cached_runners.clear()
@@ -180,9 +180,9 @@ async def verify_credentials(req: Optional[CredentialVerifyRequest] = None):
     api_key = (req.google_api_key if req and req.google_api_key else None) or settings.google_api_key or os.environ.get("GOOGLE_API_KEY")
     use_vertex = req.google_genai_use_vertexai if req else settings.google_genai_use_vertexai
     project = (req.google_cloud_project if req and req.google_cloud_project else None) or settings.google_cloud_project or os.environ.get("GOOGLE_CLOUD_PROJECT")
-    location = (req.google_cloud_location if req and req.google_cloud_location else None) or settings.google_cloud_location or os.environ.get("GOOGLE_CLOUD_LOCATION") or "us-central1"
+    location = (req.google_cloud_location if req and req.google_cloud_location else None) or settings.google_cloud_location or os.environ.get("GOOGLE_CLOUD_LOCATION") or "global"
     creds_file = (req.google_application_credentials if req and req.google_application_credentials else None) or settings.google_application_credentials or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    model_name = (req.model if req and req.model else None) or settings.default_gemini_model or "gemini-2.5-flash"
+    model_name = normalize_gemini_model((req.model if req and req.model else None) or settings.default_gemini_model)
 
     if creds_file:
         os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = creds_file
@@ -199,7 +199,8 @@ async def verify_credentials(req: Optional[CredentialVerifyRequest] = None):
     try:
         from google import genai
         if use_vertex:
-            client = genai.Client(vertexai=True, project=project, location=location)
+            effective_location = resolve_vertex_location(model_name, location)
+            client = genai.Client(vertexai=True, project=project, location=effective_location)
         elif api_key:
             client = genai.Client(api_key=api_key)
         else:
@@ -522,7 +523,7 @@ async def run_self_test():
 async def chat_with_agent(req: AgentChatRequest):
     """Execute an agent turn with the selected Gemini model."""
     settings = get_settings()
-    model_name = req.model or settings.default_gemini_model
+    model_name = normalize_gemini_model(req.model or settings.default_gemini_model)
 
     # Check credentials
     has_credentials = bool(

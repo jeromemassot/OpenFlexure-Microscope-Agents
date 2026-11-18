@@ -57,9 +57,9 @@ async def test_direct_tools_execution(mock_client):
 
 
 def test_adk_agent_instantiation(mock_client):
-    # Agent with direct tools
+    # Agent with direct tools (Gemini 4 Hydrogen)
     agent = create_microscope_operator_agent(
-        model="gemini-2.0-flash",
+        model="gemini-4-hydrogen",
         use_mcp=False,
         client=mock_client,
     )
@@ -68,7 +68,7 @@ def test_adk_agent_instantiation(mock_client):
 
     # Agent with McpToolset
     mcp_agent = create_microscope_operator_agent(
-        model="gemini-2.0-flash",
+        model="gemini-3.8-flash",
         use_mcp=True,
     )
     assert mcp_agent.name == "microscope_operator"
@@ -76,11 +76,31 @@ def test_adk_agent_instantiation(mock_client):
 
     # Scanner agent
     scanner = create_autonomous_scanner_agent(
-        model="gemini-2.0-flash",
+        model="gemini-4-hydrogen",
         use_mcp=False,
         client=mock_client,
     )
     assert scanner.name == "scanner_specialist"
+
+    # Vertex AI endpoint resolution for Gemini 4 Hydrogen -> global
+    from openflexure_agent.config import Settings, resolve_vertex_location
+    assert resolve_vertex_location("gemini-4-hydrogen", "us-central1") == "global"
+    assert resolve_vertex_location("gemini-4-hydrogen", "global") == "global"
+    assert resolve_vertex_location("gemini-4-hydrogen", "us") == "us"
+    assert resolve_vertex_location("gemini-4-hydrogen", "eu") == "eu"
+    vertex_settings = Settings(
+        GOOGLE_GENAI_USE_VERTEXAI=True,
+        GOOGLE_CLOUD_PROJECT="test-proj",
+        GOOGLE_CLOUD_LOCATION="us-central1",
+    )
+    vertex_agent = create_microscope_operator_agent(
+        model="gemini-4-hydrogen",
+        use_mcp=False,
+        client=mock_client,
+        settings=vertex_settings,
+    )
+    assert vertex_agent.model.model == "gemini-4-hydrogen"
+    assert vertex_agent.model.client_kwargs["location"] == "global"
 
 
 def test_action_status_flexible_output():

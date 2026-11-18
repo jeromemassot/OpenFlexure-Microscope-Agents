@@ -61,9 +61,9 @@ async def test_env_endpoints(ui_client, tmp_path, monkeypatch):
         "google_api_key": "test-key-12345",
         "google_genai_use_vertexai": True,
         "google_cloud_project": "my-test-project",
-        "google_cloud_location": "us-central1",
+        "google_cloud_location": "global",
         "google_application_credentials": "/tmp/key.json",
-        "default_gemini_model": "gemini-3.8-flash",
+        "default_gemini_model": "gemini-4-hydrogen",
     }
     post_resp = await ui_client.post("/api/env", json=update_payload)
     assert post_resp.status_code == 200
@@ -73,8 +73,9 @@ async def test_env_endpoints(ui_client, tmp_path, monkeypatch):
     verify_resp = await ui_client.get("/api/env")
     v_data = verify_resp.json()
     assert v_data["google_cloud_project"] == "my-test-project"
+    assert v_data["google_cloud_location"] == "global"
     assert v_data["google_genai_use_vertexai"] is True
-    assert v_data["default_gemini_model"] == "gemini-3.8-flash"
+    assert v_data["default_gemini_model"] == "gemini-4-hydrogen"
     assert v_data["default_capture_dir"] == custom_dir
 
 
@@ -89,7 +90,7 @@ async def test_microscope_capture_action_saves_file(ui_client, tmp_path):
         "action_timeout_seconds": 60.0,
         "mock_mode": True,
         "default_capture_dir": str(custom_dir),
-        "default_gemini_model": "gemini-2.5-flash",
+        "default_gemini_model": "gemini-4-hydrogen",
     }
     await ui_client.post("/api/env", json=update_payload)
 
@@ -145,18 +146,18 @@ async def test_microscope_quick_actions(ui_client):
 
 @pytest.mark.asyncio
 async def test_agent_chat_endpoint(ui_client):
-    # Test chat with model selection
+    # Test chat with Gemini 4 Hydrogen
     chat_resp = await ui_client.post(
         "/api/agent/chat",
         json={
             "message": "Hello operator, what is your name?",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-4-hydrogen",
         },
     )
     assert chat_resp.status_code == 200
     data = chat_resp.json()
     assert "response" in data
-    assert data["model_used"] == "gemini-2.5-flash"
+    assert data["model_used"] == "gemini-4-hydrogen"
 
     # Test with gemini-3.8-flash
     chat_resp_38 = await ui_client.post(
@@ -175,7 +176,7 @@ async def test_verify_credentials_endpoint(ui_client):
     # Test verify with explicitly invalid key
     resp = await ui_client.post(
         "/api/env/verify-credentials",
-        json={"google_api_key": "invalid_fake_key_12345", "model": "gemini-2.5-flash"},
+        json={"google_api_key": "invalid_fake_key_12345", "model": "gemini-4-hydrogen"},
     )
     assert resp.status_code == 200
     data = resp.json()

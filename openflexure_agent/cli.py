@@ -58,7 +58,7 @@ def run_agent():
     """Interactive CLI runner for Google ADK OpenFlexure Agent."""
     parser = argparse.ArgumentParser(description="Run Google ADK OpenFlexure Agent")
     parser.add_argument("--mcp", action="store_true", help="Use MCP toolset instead of direct function tools")
-    parser.add_argument("--model", default="gemini-2.0-flash", help="Gemini model name")
+    parser.add_argument("--model", default="gemini-4-hydrogen", help="Gemini model name")
     parser.add_argument("--base-url", default=None, help="Microscope base URL")
     parser.add_argument("prompt", nargs="*", help="Optional initial instruction prompt")
     args = parser.parse_args()

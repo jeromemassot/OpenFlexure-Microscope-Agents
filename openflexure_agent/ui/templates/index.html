@@ -50,7 +50,7 @@
       <!-- Active Model Badge -->
       <div class="flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-indigo-950/70 border border-indigo-700/60 text-indigo-300">
         <i data-lucide="sparkles" class="w-3.5 h-3.5 text-indigo-400"></i>
-        <span id="badge-model-text">Gemini 2.5 Flash</span>
+        <span id="badge-model-text">Gemini 4 Hydrogen</span>
       </div>
 
       <!-- Theme Switcher (Light / Dark / System) -->
@@ -98,8 +98,8 @@
           <div class="flex items-center space-x-4">
             <label class="text-xs font-medium text-slate-400">Model Selection:</label>
             <select id="agent-model-select" onchange="onModelChange(this.value)" class="bg-slate-800 border border-slate-700 text-xs rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-teal-500">
-              <option value="gemini-2.5-flash" selected>Gemini 2.5 Flash (Fast, Recommended)</option>
-              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Advanced Reasoning)</option>
+              <option value="gemini-4-hydrogen" selected>Gemini 4 Hydrogen (Flagship Efficiency, Recommended)</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Fast &amp; Intelligent)</option>
             </select>
 
             <label class="flex items-center space-x-2 text-xs text-slate-400 cursor-pointer ml-4">
@@ -556,10 +556,11 @@
                 <input
                   type="text"
                   id="cfg-vertex-location"
-                  placeholder="us-central1"
-                  value="us-central1"
+                  placeholder="global"
+                  value="global"
                   class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-teal-500"
                 />
+                <p class="text-[11px] text-slate-500 mt-1">Use <code class="text-slate-400 font-mono">global</code> (or <code class="text-slate-400 font-mono">us</code> / <code class="text-slate-400 font-mono">eu</code>) for Gemini 4 Hydrogen.</p>
               </div>
             </div>
 
@@ -595,8 +596,8 @@
           <div>
             <label class="block text-xs font-medium text-slate-300 mb-1.5">Select Primary Model</label>
             <select id="cfg-default-model" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-teal-500">
-              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Ultra-fast, lowest latency for live control)</option>
-              <option value="gemini-3.8-flash">Gemini 3.8 Flash (High intelligence, complex multi-step analysis)</option>
+              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Flagship intelligence, speed &amp; agentic efficiency)</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Fast frontier-class reasoning)</option>
             </select>
           </div>
         </div>
@@ -619,6 +620,6 @@
 
   </main>
 
-  <script src="/static/app.js?v=2.2"></script>
+  <script src="/static/app.js?v=2.3"></script>
 </body>
 </html>

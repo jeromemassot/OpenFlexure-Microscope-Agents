@@ -10,6 +10,30 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 load_dotenv()
 
 
+SUPPORTED_GEMINI_MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash")
+VERTEX_GEMINI_4_LOCATIONS = ("global", "us", "eu")
+
+
+def normalize_gemini_model(model: Optional[str]) -> str:
+    """Ensure model identifier is one of the supported models (migrating removed defaults)."""
+    if not model or model == "gemini-2.5-flash":
+        return "gemini-4-hydrogen"
+    return model
+
+
+def resolve_vertex_location(model: str, location: Optional[str]) -> str:
+    """Resolve the correct Vertex AI endpoint location for the target Gemini model.
+
+    Gemini 4 Hydrogen ('gemini-4-hydrogen') is served on the global Vertex AI
+    endpoint (https://aiplatform.googleapis.com/, location='global') and the 'us'/'eu'
+    multi-regions rather than single regional endpoints such as 'us-central1'.
+    """
+    loc = (location or "").strip() or "global"
+    if model.startswith("gemini-4") and loc not in VERTEX_GEMINI_4_LOCATIONS:
+        return "global"
+    return loc
+
+
 class Settings(BaseSettings):
     """Application settings loaded from environment variables and .env file."""
 
@@ -75,9 +99,9 @@ class Settings(BaseSettings):
     )
 
     google_cloud_location: Optional[str] = Field(
-        default="us-central1",
+        default="global",
         alias="GOOGLE_CLOUD_LOCATION",
-        description="Google Cloud region for Vertex AI (e.g. us-central1, europe-west1)",
+        description="Google Cloud location for Vertex AI (e.g. global, us, eu)",
     )
 
     google_application_credentials: Optional[str] = Field(
@@ -88,9 +112,9 @@ class Settings(BaseSettings):
 
     # --- Model Selection ---
     default_gemini_model: str = Field(
-        default="gemini-2.5-flash",
+        default="gemini-4-hydrogen",
         alias="DEFAULT_GEMINI_MODEL",
-        description="Default Gemini model (e.g. gemini-2.5-flash, gemini-3.8-flash)",
+        description="Default Gemini model (e.g. gemini-4-hydrogen, gemini-3.8-flash)",
     )
 
     # --- Image Capture Storage ---
@@ -122,7 +146,7 @@ class Settings(BaseSettings):
             "# --- Google Cloud Vertex AI ---",
             f"GOOGLE_GENAI_USE_VERTEXAI={'true' if self.google_genai_use_vertexai else 'false'}",
             f"GOOGLE_CLOUD_PROJECT={self.google_cloud_project or ''}",
-            f"GOOGLE_CLOUD_LOCATION={self.google_cloud_location or 'us-central1'}",
+            f"GOOGLE_CLOUD_LOCATION={self.google_cloud_location or 'global'}",
             f"GOOGLE_APPLICATION_CREDENTIALS={self.google_application_credentials or ''}",
             "",
             "# --- Default Model ---",

@@ -2,8 +2,9 @@
  * OpenFlexure Microscope AI Dashboard Frontend Logic
  */
 
+const SUPPORTED_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"];
 let activeTab = "agent";
-let currentModel = "gemini-2.5-flash";
+let currentModel = "gemini-4-hydrogen";
 let currentAuthMode = "studio";
 let isPolling = true;
 let currentTheme = "system";
@@ -133,19 +134,20 @@ async function loadSettings() {
 
     document.getElementById("cfg-use-vertex").checked = !!data.google_genai_use_vertexai;
     document.getElementById("cfg-vertex-project").value = data.google_cloud_project || "";
-    document.getElementById("cfg-vertex-location").value = data.google_cloud_location || "us-central1";
+    document.getElementById("cfg-vertex-location").value = data.google_cloud_location || "global";
     document.getElementById("cfg-vertex-creds").value = data.google_application_credentials || "";
 
     if (document.getElementById("cfg-capture-dir")) {
       document.getElementById("cfg-capture-dir").value = data.default_capture_dir || "captures";
     }
 
-    if (data.default_gemini_model) {
-      document.getElementById("cfg-default-model").value = data.default_gemini_model;
-      currentModel = data.default_gemini_model;
-      document.getElementById("agent-model-select").value = data.default_gemini_model;
-      updateModelBadge(data.default_gemini_model);
-    }
+    const resolvedModel = SUPPORTED_MODELS.includes(data.default_gemini_model)
+      ? data.default_gemini_model
+      : "gemini-4-hydrogen";
+    document.getElementById("cfg-default-model").value = resolvedModel;
+    currentModel = resolvedModel;
+    document.getElementById("agent-model-select").value = resolvedModel;
+    updateModelBadge(resolvedModel);
 
     currentMicroscopeBaseUrl = data.base_url || "http://microscope.local:5000";
     initCameraFeed();
@@ -207,7 +209,7 @@ async function handleSettingsSave(e) {
     google_api_key: document.getElementById("cfg-api-key").value.trim() || null,
     google_genai_use_vertexai: document.getElementById("cfg-use-vertex").checked,
     google_cloud_project: document.getElementById("cfg-vertex-project").value.trim() || null,
-    google_cloud_location: document.getElementById("cfg-vertex-location").value.trim() || "us-central1",
+    google_cloud_location: document.getElementById("cfg-vertex-location").value.trim() || "global",
     google_application_credentials: document.getElementById("cfg-vertex-creds").value.trim() || null,
     default_gemini_model: document.getElementById("cfg-default-model").value,
     default_capture_dir: document.getElementById("cfg-capture-dir") ? (document.getElementById("cfg-capture-dir").value.trim() || "captures") : "captures",
@@ -253,9 +255,9 @@ async function verifyCredentials(manual = true) {
     google_api_key: document.getElementById("cfg-api-key") ? document.getElementById("cfg-api-key").value.trim() : null,
     google_genai_use_vertexai: document.getElementById("cfg-use-vertex") ? document.getElementById("cfg-use-vertex").checked : false,
     google_cloud_project: document.getElementById("cfg-vertex-project") ? document.getElementById("cfg-vertex-project").value.trim() : null,
-    google_cloud_location: document.getElementById("cfg-vertex-location") ? document.getElementById("cfg-vertex-location").value.trim() : "us-central1",
+    google_cloud_location: document.getElementById("cfg-vertex-location") ? document.getElementById("cfg-vertex-location").value.trim() : "global",
     google_application_credentials: document.getElementById("cfg-vertex-creds") ? document.getElementById("cfg-vertex-creds").value.trim() : null,
-    model: currentModel || "gemini-2.5-flash",
+    model: currentModel || "gemini-4-hydrogen",
   };
 
   try {
@@ -780,8 +782,10 @@ function updateModelBadge(modelName) {
   const badgeText = document.getElementById("badge-model-text");
   if (modelName === "gemini-3.8-flash") {
     badgeText.textContent = "Gemini 3.8 Flash";
+  } else if (modelName === "gemini-4-hydrogen") {
+    badgeText.textContent = "Gemini 4 Hydrogen";
   } else {
-    badgeText.textContent = "Gemini 2.5 Flash";
+    badgeText.textContent = modelName;
   }
 }
 

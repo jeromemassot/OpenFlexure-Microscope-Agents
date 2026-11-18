@@ -1,12 +1,13 @@
 """Google Agent Development Kit (ADK) Agents for OpenFlexure Microscope."""
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Union
 from google.adk.agents.llm_agent import Agent
+from google.adk.models.google_llm import Gemini
 
 from openflexure_agent.adk.direct_tools import get_all_direct_tools
 from openflexure_agent.adk.mcp_toolset import create_openflexure_mcp_toolset
 from openflexure_agent.client.api_client import OpenFlexureClient
-from openflexure_agent.config import Settings, get_settings
+from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
 
 OPERATOR_INSTRUCTION = """You are the OpenFlexure Microscope AI Operator, an intelligent laboratory assistant
 specialized in digital microscopy, specimen analysis, and OpenFlexure hardware control.
@@ -45,8 +46,21 @@ When requested to scan a region:
 """
 
 
+def _build_adk_model(model: str, settings: Optional[Settings] = None) -> Union[str, Gemini]:
+    """Configure ADK model target and ensure Vertex AI uses a supported endpoint for Gemini 4."""
+    model_id = normalize_gemini_model(model)
+    cfg = settings or get_settings()
+    if cfg.google_genai_use_vertexai:
+        resolved_loc = resolve_vertex_location(model_id, cfg.google_cloud_location)
+        client_kwargs: Dict[str, Any] = {"vertexai": True, "location": resolved_loc}
+        if cfg.google_cloud_project:
+            client_kwargs["project"] = cfg.google_cloud_project
+        return Gemini(model=model_id, client_kwargs=client_kwargs)
+    return model_id
+
+
 def create_microscope_operator_agent(
-    model: str = "gemini-2.0-flash",
+    model: str = "gemini-4-hydrogen",
     use_mcp: bool = False,
     client: Optional[OpenFlexureClient] = None,
     settings: Optional[Settings] = None,
@@ -54,7 +68,7 @@ def create_microscope_operator_agent(
     """Create the primary OpenFlexure Microscope Operator Agent using Google ADK.
 
     Args:
-        model: Gemini model identifier (e.g. 'gemini-2.0-flash' or 'gemini-1.5-pro').
+        model: Gemini model identifier (e.g. 'gemini-4-hydrogen' or 'gemini-3.8-flash').
         use_mcp: If True, uses the MCP Toolset; if False, uses direct Python API tools.
         client: Optional OpenFlexureClient instance for direct tools.
         settings: Application settings.
@@ -65,7 +79,7 @@ def create_microscope_operator_agent(
         tools = get_all_direct_tools(client=client)
 
     return Agent(
-        model=model,
+        model=_build_adk_model(model, settings=settings),
         name="microscope_operator",
         description="Autonomous and interactive operator for OpenFlexure microscope hardware",
         instruction=OPERATOR_INSTRUCTION,
@@ -74,7 +88,7 @@ def create_microscope_operator_agent(
 
 
 def create_autonomous_scanner_agent(
-    model: str = "gemini-2.0-flash",
+    model: str = "gemini-4-hydrogen",
     use_mcp: bool = False,
     client: Optional[OpenFlexureClient] = None,
     settings: Optional[Settings] = None,
@@ -86,7 +100,7 @@ def create_autonomous_scanner_agent(
         tools = get_all_direct_tools(client=client)
 
     return Agent(
-        model=model,
+        model=_build_adk_model(model, settings=settings),
         name="scanner_specialist",
         description="Specialized agent for multi-field automated specimen tile scans",
         instruction=SCANNER_INSTRUCTION,

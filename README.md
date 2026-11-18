@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![Google ADK](https://img.shields.io/badge/Google_ADK-Framework-4285F4?style=for-the-badge&logo=google&logoColor=white)
-![Google Gemini](https://img.shields.io/badge/Google_Gemini-2.5_%7C_3.8-8E75C4?style=for-the-badge&logo=googlegemini&logoColor=white)
+![Google Gemini](https://img.shields.io/badge/Google_Gemini-4_Hydrogen_%7C_3.8-8E75C4?style=for-the-badge&logo=googlegemini&logoColor=white)
 ![Model Context Protocol](https://img.shields.io/badge/MCP-Server-black?style=for-the-badge&logo=anthropic&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Framework-009688?style=for-the-badge&logo=fastapi&logoColor=white)
 ![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063?style=for-the-badge&logo=pydantic&logoColor=white)
@@ -69,12 +69,12 @@ openflexure_agent.adk.direct_tools          openflexure_agent.mcp.server
 - **Google Agent Development Kit (ADK) Integration (`openflexure_agent.adk`)**:
   - **15 Direct Function Tools** (`OpenFlexureDirectTools`) with graceful error discrimination—distinguishing offline/unreachable hardware (`hardware_offline`) from operational errors (`error`) so agents can continue chatting and planning protocols even without hardware attached.
   - **`McpToolset` Adapter** connecting Google ADK agents to the OpenFlexure MCP server over `stdio`.
-  - Pre-configured specialist agents: `MicroscopeOperatorAgent` (`microscope_operator`) and `AutonomousScannerAgent` (`scanner_specialist`).
+  - **Smart Gemini 4 Endpoint Routing**: Pre-configured specialist agents (`MicroscopeOperatorAgent` and `AutonomousScannerAgent`) automatically target `gemini-4-hydrogen` (or `gemini-3.8-flash`) and resolve Vertex AI endpoints to `global` (`https://aiplatform.googleapis.com/`, or `us` / `eu` multi-regions) even if a legacy regional value was stored in `.env`.
 - **Interactive Web UI Dashboard (`openflexure-ui`)**:
-  - **Operator Chat Console**: Conversational control with Gemini model selection (**Gemini 2.5 Flash**, **Gemini 3.8 Flash**), Direct vs. MCP Toolset transport toggle, quick-action prompt chips, and collapsible JSON tool-call execution traces.
-  - **Live Camera Viewport & Manual Stage Controls**: Direct hardware MJPEG live stream with automatic server-proxy fallback (`/api/microscope/stream`) and single-frame Snapshot mode, live `(x, y, z)` microstep readouts, focal sharpness meter, manual X/Y/Z jog pad with selectable step sizes (`100` / 12μm, `1k` / 0.1mm, `5k` / 0.6mm, `20k` / 2.4mm), Zero Stage, Auto Focus, and a collapsible **Readiness Check** panel.
+  - **Operator Chat Console**: Conversational control with Gemini model selection (**Gemini 4 Hydrogen**, **Gemini 3.8 Flash**), Direct vs. MCP Toolset transport toggle, quick-action prompt chips, and collapsible JSON tool-call execution traces.
+  - **Live Camera Viewport & Compact Stage/Jog Controls**: Direct hardware MJPEG live stream with automatic server-proxy fallback (`/api/microscope/stream`) and single-frame Snapshot mode, paired with a compact merged **Stage & Manual Jog** card—vertically stacked `(x, y, z)` microstep readouts and focal sharpness meter on the left, alongside the step-size selector (`100` / 12μm, `1k` / 0.1mm, `5k` / 0.6mm, `20k` / 2.4mm), 3×3 XY cross-pad, Zero Stage, and Z / Auto Focus controls on the right—plus a collapsible **Readiness Check** panel.
   - **MCP Server Manager**: Start/stop a background SSE MCP server process, monitor PID/uptime/console logs, and inspect all registered MCP tools.
-  - **Environment & Auth Setup**: Manage `.env` settings in the browser, toggle Mock Mode, set the local capture folder, configure **Google AI Studio** (`GOOGLE_API_KEY`) or **Google Cloud Vertex AI** (`GOOGLE_GENAI_USE_VERTEXAI`, project, location, service account JSON / ADC), and run one-click Gemini credential & microscope connection checks. Includes **Light / Dark / System** theme switching.
+  - **Environment & Auth Setup**: Manage `.env` settings in the browser, toggle Mock Mode, set the local capture folder, configure **Google AI Studio** (`GOOGLE_API_KEY`) or **Google Cloud Vertex AI** (`GOOGLE_GENAI_USE_VERTEXAI`, project, `global` location, service account JSON / ADC), and run one-click Gemini credential & microscope connection checks. Includes **Light / Dark / System** theme switching.
 - **Built-in Mock Simulator (`openflexure_agent.mock`)**:
   - FastAPI simulation of OpenFlexure HTTP API v2.10.1 supporting 3D stage travel, Z-dependent sharpness curves (peaking at `z=1500`), MJPEG/JPEG camera streams, multi-tile grid scans, capture downloads, and zip archives.
   - Runs **in-process** via ASGI transport when `OPENFLEXURE_MOCK_MODE=true` (zero external processes needed) or as a standalone HTTP server via `openflexure-mock`.
@@ -140,9 +140,18 @@ From the Web UI you can:
 | `GOOGLE_API_KEY` | *(unset)* | Google AI Studio API key (also synced to `GEMINI_API_KEY` at runtime). |
 | `GOOGLE_GENAI_USE_VERTEXAI` | `false` | Use Google Cloud Vertex AI instead of AI Studio (`true`/`false`). |
 | `GOOGLE_CLOUD_PROJECT` | *(unset)* | Google Cloud Project ID when `GOOGLE_GENAI_USE_VERTEXAI=true`. |
-| `GOOGLE_CLOUD_LOCATION` | `us-central1` | Google Cloud region for Vertex AI endpoints. |
+| `GOOGLE_CLOUD_LOCATION` | `global` | Google Cloud location for Vertex AI endpoints (`global`, `us`, or `eu` for Gemini 4 Hydrogen). |
 | `GOOGLE_APPLICATION_CREDENTIALS` | *(unset)* | Optional path to a GCP Service Account JSON key (omit if using ADC). |
-| `DEFAULT_GEMINI_MODEL` | `gemini-2.5-flash` | Default Gemini model (`gemini-2.5-flash` or `gemini-3.8-flash`). |
+| `DEFAULT_GEMINI_MODEL` | `gemini-4-hydrogen` | Default Gemini model (`gemini-4-hydrogen` or `gemini-3.8-flash`). |
+
+### Supported Gemini Models & Endpoint Routing
+
+| Display Name | Official Model ID | Google AI Studio Endpoint | Google Cloud Vertex AI Endpoint |
+| :--- | :--- | :--- | :--- |
+| **Gemini 4 Hydrogen** *(Default)* | `gemini-4-hydrogen` | `generativelanguage.googleapis.com` (`v1beta`) | `aiplatform.googleapis.com` (`v1beta1`, `location="global"`) or `us` / `eu` multi-regions |
+| **Gemini 3.8 Flash** | `gemini-3.8-flash` | `generativelanguage.googleapis.com` (`v1beta`) | `aiplatform.googleapis.com` (`v1beta1`, `location="global"`) or supported regions |
+
+> **Note on Vertex AI Locations**: `gemini-4-hydrogen` is served on the `global` endpoint (`GOOGLE_CLOUD_LOCATION=global`) and the `us` / `eu` multi-regions rather than single regions like `us-central1`. Both the Web UI credential check and ADK agent builder (`resolve_vertex_location` in `openflexure_agent.config`) automatically route `gemini-4-*` calls to `global` if a single-region location is configured.
 
 ---
 
@@ -161,7 +170,7 @@ openflexure-mcp [--base-url URL] [--mock] [--transport stdio|sse|streamable-http
 openflexure-mock [--host 127.0.0.1] [--port 5000]
 
 # 4. ADK Agent CLI Loader
-openflexure-agent [--mcp] [--model gemini-2.5-flash] [--base-url URL] [prompt ...]
+openflexure-agent [--mcp] [--model gemini-4-hydrogen] [--base-url URL] [prompt ...]
 ```
 
 ---
@@ -313,7 +322,7 @@ client = OpenFlexureClient(base_url="http://microscope.local:5000")
 tools = get_all_direct_tools(client=client)
 
 agent = Agent(
-    model="gemini-2.5-flash",
+    model="gemini-4-hydrogen",
     name="microscope_operator",
     instruction="Operate the OpenFlexure microscope to inspect specimens and find focus.",
     tools=tools,
@@ -328,7 +337,7 @@ from openflexure_agent.adk.mcp_toolset import create_openflexure_mcp_toolset
 toolset = create_openflexure_mcp_toolset(base_url="http://microscope.local:5000")
 
 agent = Agent(
-    model="gemini-2.5-flash",
+    model="gemini-4-hydrogen",
     name="mcp_operator",
     instruction="Use OpenFlexure MCP tools to manage laboratory microscopy tasks.",
     tools=[toolset],
@@ -343,10 +352,10 @@ from openflexure_agent.adk.agent import (
 )
 
 # Interactive lab operator with readiness diagnostics and offline-safe chat guardrails
-operator = create_microscope_operator_agent(model="gemini-2.5-flash", use_mcp=False)
+operator = create_microscope_operator_agent(model="gemini-4-hydrogen", use_mcp=False)
 
 # Multi-tile grid scanning specialist
-scanner = create_autonomous_scanner_agent(model="gemini-2.5-flash", use_mcp=False)
+scanner = create_autonomous_scanner_agent(model="gemini-4-hydrogen", use_mcp=False)
 ```
 
 ---
@@ -404,5 +413,5 @@ The test suite covers:
 - **`tests/test_mock_server.py`**: Simulated OpenFlexure v2.10.1 endpoints (Thing Description, stage, camera stream/captures, autofocus, tile scan).
 - **`tests/test_client.py`**: `OpenFlexureClient` stage moves, captures, downloads, deletions, fast autofocus, tile scans, and system state/logs.
 - **`tests/test_mcp_server.py`**: MCP tool registration and invocation, `microscope://*` resources, and guided prompts.
-- **`tests/test_adk_integration.py`**: Direct ADK tool execution (including automatic local capture saving), `ActionStatus` output flexibility, offline vs. operational error handling, and `McpToolset` / specialist agent instantiation.
+- **`tests/test_adk_integration.py`**: Direct ADK tool execution (including automatic local capture saving), `ActionStatus` output flexibility, offline vs. operational error handling, `gemini-4-hydrogen` Vertex AI `global` endpoint resolution, and `McpToolset` / specialist agent instantiation.
 - **`tests/test_ui_api.py`**: Web UI routes, `.env` persistence, local capture saving, MJPEG stream & snapshot endpoints, MCP manager endpoints, Gemini credential verification, agent chat, and 6-point readiness self-test endpoints.
