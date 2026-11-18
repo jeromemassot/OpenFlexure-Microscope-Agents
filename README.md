@@ -12,83 +12,72 @@
 ![Pytest](https://img.shields.io/badge/Pytest-Async_Tests-0A9EDC?style=for-the-badge&logo=pytest&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-Dark_%26_Light_UI-38B2AC?style=for-the-badge&logo=tailwindcss&logoColor=white)
 
+An agentic hardware control system, interactive web console, and **Model Context Protocol (MCP)** server for the [OpenFlexure Microscope](https://openflexure.org/), built against the **OpenFlexure Microscope HTTP API v2.10.1** specification.
 
-An agentic hardware control system and **Model Context Protocol (MCP)** server for the [OpenFlexure Microscope](https://openflexure.org/), built according to the **OpenFlexure Microscope HTTP API v2.10.1** specification.
-
-Designed to interface all commands available on an OpenFlexure microscope running on a **Raspberry Pi 4** with **Google Agent Development Kit (ADK)** agents, LLM-based autonomous lab assistants, and external MCP clients (Claude Code, Cursor, Antigravity).
+Designed to connect an OpenFlexure microscope running on a **Raspberry Pi 4** (or the built-in hardware-free simulator) with **Google Agent Development Kit (ADK)** agents, browser-based laboratory workflows, and external MCP clients (Claude Desktop, Claude Code, Cursor, Antigravity).
 
 ---
 
 ## Architecture Overview
 
 ```
-                                +-----------------------------+
-                                |      LLM / AI Agent         |
-                                |  (Google ADK / Claude / etc)|
-                                +--------------+--------------+
-                                               |
-                       +-----------------------+-----------------------+
-                       |                                               |
-                       v                                               v
-        [ Option A: Direct ADK Tools ]                  [ Option B: MCP Server ]
-       openflexure_agent.adk.direct_tools             openflexure_agent.mcp.server
-                       |                                               |
-                       +-----------------------+-----------------------+
-                                               |
-                                               v
-                             +-----------------------------------+
-                             |     OpenFlexure Python Client     |
-                             |   (Async/Sync, Typed, Polling)    |
-                             +-----------------+-----------------+
-                                               |
-                                               v  (HTTP REST API v2.10.1)
-                             +-----------------------------------+
-                             |   OpenFlexure Server on RPi 4     |
-                             |   (or Built-in Mock Simulator)    |
-                             |   http://microscope.local:5000    |
-                             +-----------------------------------+
+     +-----------------------------------+   +-----------------------------------+
+     |     Web UI Lab Console (:8080)    |   |   External AI / MCP Clients       |
+     |  Chat, Live MJPEG, Jog & .env UI  |   | (Claude, Cursor, Antigravity, ADK)|
+     +-----------------+-----------------+   +-----------------+-----------------+
+                       |                                       |
+                       v                                       |
+         +---------------------------+                         |
+         |  Google ADK Runner/Agent  |                         |
+         +-------------+-------------+                         |
+                       |                                       |
+         +-------------+-------------+                         |
+         |                           |                         |
+         v                           v                         v
+[ Option A: Direct ADK Tools ]    [ Option B: FastMCP Server (stdio / SSE / HTTP) ]
+openflexure_agent.adk.direct_tools          openflexure_agent.mcp.server
+         |                                             |
+         +----------------------+----------------------+
+                                |
+                                v
+              +-----------------------------------+
+              |     OpenFlexure Python Client     |
+              | (Async HTTPX, Pydantic, Polling,  |
+              |  6-Point Readiness Diagnostics)   |
+              +-----------------+-----------------+
+                                |
+                                v  (HTTP REST API v2.10.1 / In-Process ASGI)
+              +-----------------------------------+
+              |   OpenFlexure Server on RPi 4     |
+              |   (or Built-in Mock Simulator)    |
+              |   http://microscope.local:5000    |
+              +-----------------------------------+
 ```
 
 ---
 
-## Features
+## Key Features
 
 - **Typed Python Client Library (`openflexure_agent.client`)**:
-  - Full asynchronous & synchronous API coverage for OpenFlexure v2.10.1.
-  - Subsystems: Stage, Camera, Autofocus, Camera-Stage Mapping, Scanning, Gallery/Captures, Storage, ZipBuilder, and System.
-  - Intelligent Action Polling: Transparently handles asynchronous microscope actions (`wait=True`), status checking, and error reporting.
+  - Complete asynchronous API coverage for OpenFlexure v2.10.1 across 9 subsystems: `stage`, `camera`, `autofocus`, `mapping`, `scan`, `captures`, `storage`, `zipbuilder`, and `system`.
+  - **Intelligent Action Polling**: Transparently polls `/api/v2/actions/{task_id}` until hardware movements, autofocus routines, captures, or scans finish (`wait=True`), with configurable timeouts and structured error reporting.
+  - **6-Point Readiness Diagnostics (`openflexure_agent.client.readiness`)**: Automated hardware self-test verifying controller/Sangaboard identity, live JPEG snapshot stream, stage telemetry, safe actuator motion (`±1000` microsteps on X), focal sharpness evaluation, and capture gallery storage.
+  - **Automatic Local Capture Sync**: Full-resolution captures taken via agent/MCP tools or the Web UI are saved on the microscope and automatically downloaded locally into a configurable directory (`OPENFLEXURE_DEFAULT_CAPTURE_DIR`, default `captures/`).
 - **Model Context Protocol (MCP) Server (`openflexure_agent.mcp`)**:
-  - Modern MCP 2.x server exposing 14+ tools with validation.
-  - Resources: `microscope://state`, `microscope://settings`, `microscope://logs`.
-  - Prompts: `find_and_capture_sample`, `grid_scan_area`.
-  - Supports standard `stdio`, `sse`, and `streamable-http` transports.
+  - FastMCP server exposing **21 tools**, **3 resources** (`microscope://state`, `microscope://settings`, `microscope://logs`), and **2 workflow prompts** (`find_and_capture_sample`, `grid_scan_area`).
+  - Supports `stdio`, `sse`, and `streamable-http` transports.
 - **Google Agent Development Kit (ADK) Integration (`openflexure_agent.adk`)**:
-  - Direct Function Tool bindings for `google-adk` agents.
-  - `McpToolset` adapter connecting ADK to the OpenFlexure MCP server over stdio.
-  - Pre-configured agents: `MicroscopeOperatorAgent` and `AutonomousScannerAgent`.
+  - **15 Direct Function Tools** (`OpenFlexureDirectTools`) with graceful error discrimination—distinguishing offline/unreachable hardware (`hardware_offline`) from operational errors (`error`) so agents can continue chatting and planning protocols even without hardware attached.
+  - **`McpToolset` Adapter** connecting Google ADK agents to the OpenFlexure MCP server over `stdio`.
+  - Pre-configured specialist agents: `MicroscopeOperatorAgent` (`microscope_operator`) and `AutonomousScannerAgent` (`scanner_specialist`).
 - **Interactive Web UI Dashboard (`openflexure-ui`)**:
-  - Full graphical interface to manage `.env` setup, including Google AI Studio and Google Cloud Vertex AI parameters.
-  - Controls for launching and monitoring the MCP server with live status and console logs.
-  - Interactive chat console for the Microscope Operator Agent with Gemini model selection (**Gemini 2.5 Flash**, **Gemini 3.8 Flash**).
-  - Real-time microscope viewport: stage coordinate readouts (x, y, z), focus sharpness gauge, live camera snapshots, and manual jog buttons.
+  - **Operator Chat Console**: Conversational control with Gemini model selection (**Gemini 2.5 Flash**, **Gemini 3.8 Flash**), Direct vs. MCP Toolset transport toggle, quick-action prompt chips, and collapsible JSON tool-call execution traces.
+  - **Live Camera Viewport & Manual Stage Controls**: Direct hardware MJPEG live stream with automatic server-proxy fallback (`/api/microscope/stream`) and single-frame Snapshot mode, live `(x, y, z)` microstep readouts, focal sharpness meter, manual X/Y/Z jog pad with selectable step sizes (`100` / 12μm, `1k` / 0.1mm, `5k` / 0.6mm, `20k` / 2.4mm), Zero Stage, Auto Focus, and a collapsible **Readiness Check** panel.
+  - **MCP Server Manager**: Start/stop a background SSE MCP server process, monitor PID/uptime/console logs, and inspect all registered MCP tools.
+  - **Environment & Auth Setup**: Manage `.env` settings in the browser, toggle Mock Mode, set the local capture folder, configure **Google AI Studio** (`GOOGLE_API_KEY`) or **Google Cloud Vertex AI** (`GOOGLE_GENAI_USE_VERTEXAI`, project, location, service account JSON / ADC), and run one-click Gemini credential & microscope connection checks. Includes **Light / Dark / System** theme switching.
 - **Built-in Mock Simulator (`openflexure_agent.mock`)**:
-  - Full FastAPI-based simulation of OpenFlexure API v2.10.1 for development without physical hardware.
-  - Simulates 3D stage travel, autofocus sharpness curves, image generation, and capture archiving.
-
----
-
-## Web UI Application (Quickstart)
-
-Launch the unified dashboard in your web browser:
-```bash
-openflexure-ui
-```
-Open **http://127.0.0.1:8080** in your browser.
-
-From the Web UI, you can:
-1. **Configure `.env`**: Set microscope URL, toggle Mock Mode, configure Google AI Studio (`GOOGLE_API_KEY`) or Google Cloud Vertex AI (`GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, credentials).
-2. **Start / Stop the MCP Server**: Run in SSE mode with live log streaming.
-3. **Chat with the Agent**: Choose between **Gemini 2.5 Flash** and **Gemini 3.8 Flash**, issue natural language commands, view tool execution traces, and monitor live camera frames.
+  - FastAPI simulation of OpenFlexure HTTP API v2.10.1 supporting 3D stage travel, Z-dependent sharpness curves (peaking at `z=1500`), MJPEG/JPEG camera streams, multi-tile grid scans, capture downloads, and zip archives.
+  - Runs **in-process** via ASGI transport when `OPENFLEXURE_MOCK_MODE=true` (zero external processes needed) or as a standalone HTTP server via `openflexure-mock`.
 
 ---
 
@@ -96,95 +85,152 @@ From the Web UI, you can:
 
 ### Prerequisites
 - Python 3.10+
-- (Optional) Raspberry Pi 4 running OpenFlexure Server v2.10.1
+- *(Optional)* Raspberry Pi 4 running OpenFlexure Microscope Server v2.10.1
+- Google AI Studio API Key or Google Cloud Vertex AI credentials (required for Google ADK agent chat)
 
 ### Setup
 ```bash
-# Clone and enter directory
-cd "OpenFlexure Agents"
+# Clone and enter the repository
+git clone https://github.com/jeromemassot/OpenFlexure-Microscope-Agents.git
+cd OpenFlexure-Microscope-Agents
 
 # Create and activate a virtual environment
 python3 -m venv .venv
 source .venv/bin/activate
 
-# Install dependencies and package in editable mode
-pip install -e .
+# Install package with Google ADK (required for Web UI & agents) and test dependencies
+pip install -e ".[adk,dev]"
 ```
 
-Copy the example configuration:
+*(If you only need the standalone Python HTTP client, Mock server, or MCP server without Google ADK or `pytest`, you can run `pip install -e .`.)*
+
+Copy the example environment file:
 ```bash
 cp .env.example .env
 ```
 
 ---
 
+## Web UI Application (Quickstart)
+
+Launch the unified dashboard:
+```bash
+openflexure-ui
+```
+Open **http://127.0.0.1:8080** in your browser (customizable via `--host` and `--port`).
+
+From the Web UI you can:
+1. **Settings & `.env` Setup**: Configure the microscope URL (or enable **Mock Simulator** for hardware-free testing), choose your local capture directory (`captures`), and configure + verify **Google AI Studio** or **Google Cloud Vertex AI** credentials.
+2. **Run Readiness Diagnostics**: Click **Run Tests** in the chat header (or **Test** in the sidebar Readiness Check card) to execute the 6-point hardware self-test.
+3. **Operate via Chat or Manual Controls**: Watch the live MJPEG feed, jog the stage manually across X/Y/Z, or instruct the AI Operator in natural language while inspecting collapsible tool calls in real time.
+4. **MCP Server Manager**: Launch and monitor an SSE MCP server on port `8000` with live console log streaming.
+
+---
+
+## Configuration Reference (`.env`)
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `OPENFLEXURE_BASE_URL` | `http://microscope.local:5000` | Base URL of the OpenFlexure HTTP server on Raspberry Pi 4. |
+| `OPENFLEXURE_MOCK_MODE` | `false` | Route client requests to the in-process simulated microscope (`true`/`false`). |
+| `OPENFLEXURE_DEFAULT_CAPTURE_DIR` | `captures` | Local directory where captured full-resolution images are automatically downloaded. |
+| `OPENFLEXURE_TIMEOUT_SECONDS` | `10.0` | Timeout (seconds) for standard HTTP requests. |
+| `OPENFLEXURE_ACTION_TIMEOUT_SECONDS` | `120.0` | Maximum polling timeout (seconds) for long-running hardware actions (moves, scans). |
+| `OPENFLEXURE_ACTION_POLL_INTERVAL_SECONDS` | `0.25` | Polling interval (seconds) while waiting on pending microscope actions. |
+| `GOOGLE_API_KEY` | *(unset)* | Google AI Studio API key (also synced to `GEMINI_API_KEY` at runtime). |
+| `GOOGLE_GENAI_USE_VERTEXAI` | `false` | Use Google Cloud Vertex AI instead of AI Studio (`true`/`false`). |
+| `GOOGLE_CLOUD_PROJECT` | *(unset)* | Google Cloud Project ID when `GOOGLE_GENAI_USE_VERTEXAI=true`. |
+| `GOOGLE_CLOUD_LOCATION` | `us-central1` | Google Cloud region for Vertex AI endpoints. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | *(unset)* | Optional path to a GCP Service Account JSON key (omit if using ADC). |
+| `DEFAULT_GEMINI_MODEL` | `gemini-2.5-flash` | Default Gemini model (`gemini-2.5-flash` or `gemini-3.8-flash`). |
+
+---
+
+## CLI Entry Points
+
+Installing the package registers four CLI commands (also accessible via `python -m openflexure_agent.cli {ui,mcp,mock,agent}`):
+
+```bash
+# 1. Web UI Dashboard (default: 127.0.0.1:8080)
+openflexure-ui [--host 127.0.0.1] [--port 8080]
+
+# 2. MCP Server (transports: stdio, sse, streamable-http)
+openflexure-mcp [--base-url URL] [--mock] [--transport stdio|sse|streamable-http] [--port 8000]
+
+# 3. Standalone Mock OpenFlexure API Server (default: 127.0.0.1:5000)
+openflexure-mock [--host 127.0.0.1] [--port 5000]
+
+# 4. ADK Agent CLI Loader
+openflexure-agent [--mcp] [--model gemini-2.5-flash] [--base-url URL] [prompt ...]
+```
+
+---
+
 ## Connecting to the Raspberry Pi 4
 
-### Direct Connection Setup
-When connecting your computer directly to the Raspberry Pi 4 (via Ethernet cable or Wi-Fi):
-
-1. **Physical Connection**: Connect an Ethernet cable between your computer and the Raspberry Pi 4.
+1. **Physical Connection**: Connect your computer to the Raspberry Pi 4 via Ethernet or shared Wi-Fi network.
 2. **Network Discovery**:
-   - By default, OpenFlexure advertises via mDNS as `microscope.local`.
-   - Test connection:
+   - OpenFlexure advertises via mDNS as `microscope.local` by default:
      ```bash
      ping microscope.local
      ```
-   - If using direct static IP or USB gadget ethernet (e.g., `192.168.1.100`), verify using:
+   - Verify the HTTP v2 API endpoint (using `microscope.local` or a direct IP such as `192.168.1.100`):
      ```bash
-     curl http://<rpi-ip>:5000/api/v2/
+     curl http://microscope.local:5000/api/v2/
      ```
 3. **Configure Environment**:
-   Update `.env` or set `OPENFLEXURE_BASE_URL`:
+   Set `OPENFLEXURE_BASE_URL` in `.env` (with `OPENFLEXURE_MOCK_MODE=false`):
    ```bash
-   export OPENFLEXURE_BASE_URL="http://microscope.local:5000"
+   OPENFLEXURE_BASE_URL=http://microscope.local:5000
+   OPENFLEXURE_MOCK_MODE=false
    ```
 
 ---
 
 ## Running the Mock Simulator (Hardware-Free)
 
-If you are developing without a physical microscope connected, start the mock server:
-```bash
-openflexure-mock --port 5000
-```
-or run in Python:
-```python
-from openflexure_agent.mock.mock_server import create_mock_app
-import uvicorn
+You can develop and test without physical hardware in two ways:
 
-uvicorn.run(create_mock_app(), host="127.0.0.1", port=5000)
-```
+1. **In-Process Mock Mode (Recommended for Web UI, ADK & MCP)**:
+   Set `OPENFLEXURE_MOCK_MODE=true` in `.env` (or check **Enable Mock Simulator** in the Web UI Settings tab, or pass `openflexure-mcp --mock`). `OpenFlexureClient` automatically attaches to an in-memory FastAPI simulator over ASGI without requiring a separate server process.
+2. **Standalone HTTP Mock Server**:
+   Launch an HTTP server listening on TCP port `5000` for external REST clients:
+   ```bash
+   openflexure-mock --port 5000
+   ```
 
 ---
 
 ## Running the MCP Server
 
 ### Stdio Transport (Default)
-Used by MCP hosts such as Claude Code, Cursor, Antigravity, and Google ADK:
+Used by MCP hosts such as Claude Desktop, Claude Code, Cursor, Antigravity, and Google ADK:
 ```bash
 openflexure-mcp
 ```
-To run against the local mock server:
+To run in hardware-free mock mode:
 ```bash
 openflexure-mcp --mock
 ```
 
-### SSE / HTTP Transport
-To expose the MCP server over HTTP for network clients:
+### SSE / Streamable HTTP Transport
+Expose the MCP server over HTTP for network clients:
 ```bash
 openflexure-mcp --transport sse --port 8000
+# or
+openflexure-mcp --transport streamable-http --port 8000
 ```
 
 ### Claude Desktop / Cursor MCP Configuration
-Add the server to your `claude_desktop_config.json`:
+Add the server to your `claude_desktop_config.json` (or `.cursor/mcp.json`):
 ```json
 {
   "mcpServers": {
     "openflexure": {
-      "command": "/path/to/OpenFlexure Agents/.venv/bin/openflexure-mcp",
+      "command": "/path/to/OpenFlexure-Microscope-Agents/.venv/bin/openflexure-mcp",
       "env": {
-        "OPENFLEXURE_BASE_URL": "http://microscope.local:5000"
+        "OPENFLEXURE_BASE_URL": "http://microscope.local:5000",
+        "OPENFLEXURE_DEFAULT_CAPTURE_DIR": "/path/to/OpenFlexure-Microscope-Agents/captures"
       }
     }
   }
@@ -193,37 +239,71 @@ Add the server to your `claude_desktop_config.json`:
 
 ---
 
-## MCP Tools Reference
+## MCP Reference
+
+### Tools (21)
 
 | Tool Name | Subsystem | Description |
 | :--- | :--- | :--- |
-| `move_stage` | Stage | Move stage along X, Y, Z (microsteps, relative or absolute). |
-| `zero_stage` | Stage | Reset current stage coordinates to origin (0, 0, 0). |
-| `get_stage_position` | Stage | Read live coordinates (x, y, z). |
-| `capture_image` | Camera | Take full-res capture, attach tags/annotations, and save to storage. |
-| `capture_ram_image` | Camera | Fast volatile capture held in RAM. |
-| `get_live_snapshot_info` | Camera | Fetch a live stream JPEG snapshot frame. |
-| `control_preview` | Camera | Start/stop onboard GPU hardware preview display. |
-| `run_autofocus` | Autofocus | Run standard automated Z focus routine. |
+| `move_stage` | Stage | Move stage along X, Y, Z in microsteps (relative or absolute). |
+| `zero_stage` | Stage | Reset current stage coordinates to origin `(0, 0, 0)`. |
+| `get_stage_position` | Stage | Read live stage coordinates `(x, y, z)` in microsteps. |
+| `capture_image` | Camera | Capture full-res image on microscope and auto-download locally to `OPENFLEXURE_DEFAULT_CAPTURE_DIR`. |
+| `capture_ram_image` | Camera | Take a fast volatile capture held in RAM without writing to SD storage. |
+| `get_live_snapshot_info` | Camera | Acquire a live stream JPEG snapshot frame and return format/size metadata. |
+| `control_preview` | Camera | Start or stop the onboard GPU hardware preview display (HDMI). |
+| `run_autofocus` | Autofocus | Run standard automated Z-axis autofocus search routine. |
 | `run_fast_autofocus` | Autofocus | Run fast down-up-down-up autofocus routine. |
-| `measure_sharpness` | Autofocus | Query real-time image sharpness without moving stage. |
-| `move_by_image_pixels` | Mapping | Translate stage based on camera pixel coordinates. |
-| `get_camera_stage_calibration`| Mapping | Get camera-to-stage coordinate scaling and calibration. |
-| `run_tile_scan` | Scan | Execute automated multi-field tile scanning. |
-| `list_captures` | Gallery | List all saved images and datasets. |
-| `get_capture_details` | Gallery | Get metadata for a specific capture. |
-| `delete_capture` | Gallery | Delete a capture from storage. |
-| `get_microscope_state` | System | Read complete instrument state. |
-| `get_microscope_settings` | System | Read camera and motor settings. |
-| `update_microscope_settings` | System | Update exposure, gain, or motor parameters. |
-| `get_microscope_logs` | System | Read latest 1MB device log buffer. |
+| `measure_sharpness` | Autofocus | Measure real-time focal sharpness metric without moving the stage. |
+| `move_by_image_pixels` | Mapping | Translate stage by `(x_pixels, y_pixels)` in camera image coordinates. |
+| `get_camera_stage_calibration` | Mapping | Retrieve camera-to-stage calibration matrix and pixel scaling. |
+| `run_tile_scan` | Scan | Execute an automated `grid_x × grid_y × grid_z` multi-field tile scan. |
+| `list_captures` | Gallery | List all saved image captures stored on the microscope. |
+| `get_capture_details` | Gallery | Retrieve metadata details for a specific capture UUID. |
+| `delete_capture` | Gallery | Delete an image capture from microscope storage. |
+| `get_microscope_state` | System | Read full instrument state including stage coordinates and camera status. |
+| `get_microscope_settings` | System | Read current camera and motor configuration settings. |
+| `update_microscope_settings` | System | Update camera exposure, ISO, resolution, or stage parameters. |
+| `get_microscope_logs` | System | Fetch the recent system log buffer from the Raspberry Pi. |
+| `test_microscope_readiness` | Diagnostics | Run the 6-point hardware readiness self-test (controller, stream, telemetry, `±1000` step motion, sharpness, storage). |
+
+### Resources (3) & Prompts (2)
+
+| Type | Identifier | Description |
+| :--- | :--- | :--- |
+| **Resource** | `microscope://state` | JSON representation of real-time instrument state and stage coordinates. |
+| **Resource** | `microscope://settings` | JSON representation of active camera and stage settings. |
+| **Resource** | `microscope://logs` | Recent system log buffer from the microscope server. |
+| **Prompt** | `find_and_capture_sample` | Guided workflow to verify focus, run autofocus if needed, and capture a tagged specimen image. |
+| **Prompt** | `grid_scan_area` | Guided workflow to execute and verify a `rows × cols` multi-tile scan. |
 
 ---
 
-## Google Agent Development Kit (ADK) Usage
+## Python Client & Google ADK Usage
 
-### 1. Direct Python Tools
-Connect direct Python functions to an ADK Agent:
+### 1. Async Python Client & Readiness Check
+```python
+import asyncio
+from openflexure_agent.client import OpenFlexureClient, run_microscope_readiness_check
+
+
+async def main():
+    async with OpenFlexureClient(base_url="http://microscope.local:5000") as client:
+        # Run 6-point hardware diagnostic self-test
+        readiness = await run_microscope_readiness_check(client)
+        print(f"Readiness: {readiness['score']} ({readiness['message']})")
+
+        # Move stage, autofocus, and capture image
+        await client.stage.move_rel(x=500, y=-250)
+        await client.autofocus.fast_autofocus(dz=50)
+        capture = await client.camera.capture(filename="sample_01", tags=["brightfield"])
+        print("Captured:", capture.output)
+
+
+asyncio.run(main())
+```
+
+### 2. Google ADK with Direct Python Tools
 ```python
 from google.adk.agents.llm_agent import Agent
 from openflexure_agent.client import OpenFlexureClient
@@ -233,15 +313,14 @@ client = OpenFlexureClient(base_url="http://microscope.local:5000")
 tools = get_all_direct_tools(client=client)
 
 agent = Agent(
-    model="gemini-2.0-flash",
+    model="gemini-2.5-flash",
     name="microscope_operator",
     instruction="Operate the OpenFlexure microscope to inspect specimens and find focus.",
     tools=tools,
 )
 ```
 
-### 2. Using the MCP Toolset
-Connect an ADK Agent via the OpenFlexure MCP Server:
+### 3. Google ADK with MCP Toolset
 ```python
 from google.adk.agents.llm_agent import Agent
 from openflexure_agent.adk.mcp_toolset import create_openflexure_mcp_toolset
@@ -249,33 +328,81 @@ from openflexure_agent.adk.mcp_toolset import create_openflexure_mcp_toolset
 toolset = create_openflexure_mcp_toolset(base_url="http://microscope.local:5000")
 
 agent = Agent(
-    model="gemini-2.0-flash",
+    model="gemini-2.5-flash",
     name="mcp_operator",
     instruction="Use OpenFlexure MCP tools to manage laboratory microscopy tasks.",
     tools=[toolset],
 )
 ```
 
-### 3. Using the Pre-configured Operator Agent
+### 4. Pre-configured Specialist Agents
 ```python
-from openflexure_agent.adk.agent import create_microscope_operator_agent
+from openflexure_agent.adk.agent import (
+    create_microscope_operator_agent,
+    create_autonomous_scanner_agent,
+)
 
-# Initialize agent with safety guardrails and microscopy instructions
-operator = create_microscope_operator_agent(model="gemini-2.0-flash", use_mcp=False)
+# Interactive lab operator with readiness diagnostics and offline-safe chat guardrails
+operator = create_microscope_operator_agent(model="gemini-2.5-flash", use_mcp=False)
+
+# Multi-tile grid scanning specialist
+scanner = create_autonomous_scanner_agent(model="gemini-2.5-flash", use_mcp=False)
+```
+
+---
+
+## Project Structure
+
+```text
+OpenFlexure-Microscope-Agents/
+├── docs/
+│   └── openflexure-microscope-api-V2.10.1.yaml  # OpenAPI v2.10.1 specification
+├── openflexure_agent/
+│   ├── adk/                                     # Google ADK agents, direct tools & McpToolset
+│   │   ├── agent.py
+│   │   ├── direct_tools.py
+│   │   └── mcp_toolset.py
+│   ├── client/                                  # Async HTTPX client, Pydantic models & diagnostics
+│   │   ├── api_client.py
+│   │   ├── autofocus.py
+│   │   ├── camera.py
+│   │   ├── captures.py
+│   │   ├── mapping.py
+│   │   ├── models.py
+│   │   ├── readiness.py
+│   │   ├── scan.py
+│   │   ├── stage.py
+│   │   ├── storage.py
+│   │   ├── system.py
+│   │   └── zipbuilder.py
+│   ├── mcp/                                     # FastMCP server (21 tools, 3 resources, 2 prompts)
+│   │   └── server.py
+│   ├── mock/                                    # Hardware-free FastAPI OpenFlexure v2.10.1 simulator
+│   │   └── mock_server.py
+│   ├── ui/                                      # FastAPI Web UI backend, MCP process manager & SPA
+│   │   ├── app.py
+│   │   ├── mcp_manager.py
+│   │   ├── static/                              # Frontend JS & Light/Dark CSS
+│   │   └── templates/                           # Tailwind CSS dashboard template
+│   ├── cli.py                                   # Unified CLI entry points
+│   └── config.py                                # Pydantic Settings & .env synchronization
+├── tests/                                       # Async pytest suite (client, mock, MCP, ADK, Web UI)
+├── .env.example
+└── pyproject.toml
 ```
 
 ---
 
 ## Running the Test Suite
 
-Execute all tests against the mock server:
+Execute all 24 tests against the built-in mock simulator:
 ```bash
 pytest -v
 ```
 
-All 14 tests verify:
-- Stage movement, absolute/relative coordinates, zeroing
-- Camera capture, RAM capture, JPEG snapshot streaming
-- Autofocus, sharpness measurement, grid tile scanning
-- MCP tool listing, tool invocation, resources, prompts
-- Google ADK direct tools and McpToolset integration
+The test suite covers:
+- **`tests/test_mock_server.py`**: Simulated OpenFlexure v2.10.1 endpoints (Thing Description, stage, camera stream/captures, autofocus, tile scan).
+- **`tests/test_client.py`**: `OpenFlexureClient` stage moves, captures, downloads, deletions, fast autofocus, tile scans, and system state/logs.
+- **`tests/test_mcp_server.py`**: MCP tool registration and invocation, `microscope://*` resources, and guided prompts.
+- **`tests/test_adk_integration.py`**: Direct ADK tool execution (including automatic local capture saving), `ActionStatus` output flexibility, offline vs. operational error handling, and `McpToolset` / specialist agent instantiation.
+- **`tests/test_ui_api.py`**: Web UI routes, `.env` persistence, local capture saving, MJPEG stream & snapshot endpoints, MCP manager endpoints, Gemini credential verification, agent chat, and 6-point readiness self-test endpoints.

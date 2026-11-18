@@ -9,7 +9,7 @@
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=2.3">
 </head>
 <body class="h-full flex flex-col font-sans antialiased overflow-hidden">
 
@@ -185,7 +185,7 @@
       </div>
 
       <!-- Right: Live Microscope Viewport & Stage Controls -->
-      <div class="w-full lg:w-[48rem] shrink-0 bg-slate-950/60 p-5 overflow-y-auto space-y-5">
+      <div class="w-full lg:w-[48rem] shrink-0 bg-slate-950/60 p-4 overflow-y-auto space-y-3.5">
         <!-- Live Camera Viewport -->
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm">
           <div class="flex items-center justify-between mb-3">
@@ -225,80 +225,91 @@
           </div>
         </div>
 
-        <!-- Stage Coordinates & Focus Gauge -->
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm space-y-4">
-          <div class="flex items-center justify-between">
-            <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center space-x-2">
-              <i data-lucide="navigation" class="w-4 h-4 text-teal-400"></i>
-              <span>Stage Position (microsteps)</span>
-            </h3>
-            <button onclick="refreshMicroscopeState()" class="text-xs text-slate-400 hover:text-teal-400">
-              <i data-lucide="refresh-ccw" class="w-3.5 h-3.5"></i>
-            </button>
-          </div>
+        <!-- Merged Stage Position & Manual Jog Controls -->
+        <div id="stage-jog-card" class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 shadow-sm">
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch">
+            <!-- Left Side: Vertically Stacked Stage Position & Focus Telemetry -->
+            <div class="sm:col-span-5 flex flex-col justify-between space-y-2.5">
+              <div class="flex items-center justify-between">
+                <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center space-x-1.5">
+                  <i data-lucide="navigation" class="w-3.5 h-3.5 text-teal-400"></i>
+                  <span>Stage &amp; Focus</span>
+                  <span class="text-[10px] font-mono font-normal text-slate-500 lowercase">(μsteps)</span>
+                </h3>
+                <button onclick="refreshMicroscopeState()" title="Refresh stage telemetry" class="p-1 rounded-lg text-slate-400 hover:text-teal-400 hover:bg-slate-800/60 transition">
+                  <i data-lucide="refresh-ccw" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
 
-          <div class="grid grid-cols-3 gap-2 text-center font-mono">
-            <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
-              <div class="text-[10px] text-slate-500 uppercase">X Axis</div>
-              <div id="pos-x" class="text-base font-bold text-slate-100">0</div>
-            </div>
-            <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
-              <div class="text-[10px] text-slate-500 uppercase">Y Axis</div>
-              <div id="pos-y" class="text-base font-bold text-slate-100">0</div>
-            </div>
-            <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
-              <div class="text-[10px] text-slate-500 uppercase">Z (Focus)</div>
-              <div id="pos-z" class="text-base font-bold text-teal-400">0</div>
-            </div>
-          </div>
+              <div class="space-y-1.5 font-mono">
+                <div class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                  <span class="text-[10px] font-sans font-semibold text-slate-500 uppercase tracking-wider">X Axis</span>
+                  <span id="pos-x" class="text-sm font-bold text-slate-100">0</span>
+                </div>
+                <div class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                  <span class="text-[10px] font-sans font-semibold text-slate-500 uppercase tracking-wider">Y Axis</span>
+                  <span id="pos-y" class="text-sm font-bold text-slate-100">0</span>
+                </div>
+                <div class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                  <span class="text-[10px] font-sans font-semibold text-slate-500 uppercase tracking-wider">Z (Focus)</span>
+                  <span id="pos-z" class="text-sm font-bold text-teal-400">0</span>
+                </div>
+              </div>
 
-          <!-- Sharpness Meter -->
-          <div>
-            <div class="flex justify-between text-xs text-slate-400 mb-1">
-              <span>Focal Sharpness Metric:</span>
-              <span id="sharpness-value" class="font-mono text-teal-400">--</span>
+              <!-- Sharpness Meter -->
+              <div class="pt-0.5">
+                <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                  <span>Focal Sharpness</span>
+                  <span id="sharpness-value" class="font-mono font-semibold text-teal-400">--</span>
+                </div>
+                <div class="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden border border-slate-800">
+                  <div id="sharpness-bar" class="bg-gradient-to-r from-teal-500 to-emerald-400 h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+              </div>
             </div>
-            <div class="w-full bg-slate-950 rounded-full h-2 overflow-hidden border border-slate-800">
-              <div id="sharpness-bar" class="bg-gradient-to-r from-teal-500 to-emerald-400 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+
+            <!-- Right Side: Manual Jog Controls -->
+            <div class="sm:col-span-7 sm:pl-4 sm:border-l border-slate-800 flex flex-col justify-between space-y-2.5">
+              <div class="flex items-center justify-between">
+                <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center space-x-1.5">
+                  <i data-lucide="gamepad-2" class="w-3.5 h-3.5 text-teal-400"></i>
+                  <span>Manual Jog Controls</span>
+                </h3>
+                <span class="text-[10px] text-slate-500 font-mono">1k ≈ 0.12mm</span>
+              </div>
+
+              <!-- Step Size Selector -->
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="text-slate-400 font-medium text-[11px]">Step:</span>
+                <div class="flex flex-wrap gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                  <button type="button" onclick="setJogStep(100)" id="jog-step-100" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">100 (12μm)</button>
+                  <button type="button" onclick="setJogStep(1000)" id="jog-step-1000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">1k (0.1mm)</button>
+                  <button type="button" onclick="setJogStep(5000)" id="jog-step-5000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition bg-teal-500/20 text-teal-300 border border-teal-500/30">5k (0.6mm)</button>
+                  <button type="button" onclick="setJogStep(20000)" id="jog-step-20000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">20k (2.4mm)</button>
+                </div>
+              </div>
+
+              <!-- XY D-Pad + Z / Auto Focus Side-by-Side -->
+              <div class="flex items-stretch gap-3">
+                <div class="grid grid-cols-3 gap-1.5 shrink-0">
+                  <div></div>
+                  <button onclick="jogDirection('up')" class="jog-btn jog-btn-compact">▲ +Y</button>
+                  <div></div>
+                  <button onclick="jogDirection('left')" class="jog-btn jog-btn-compact">◀ -X</button>
+                  <button onclick="quickAction('zero')" class="jog-btn jog-btn-compact jog-btn-zero bg-slate-800 text-amber-400 border-amber-500/30">Zero</button>
+                  <button onclick="jogDirection('right')" class="jog-btn jog-btn-compact">+X ▶</button>
+                  <div></div>
+                  <button onclick="jogDirection('down')" class="jog-btn jog-btn-compact">▼ -Y</button>
+                  <div></div>
+                </div>
+
+                <div class="flex-1 flex flex-col justify-between gap-1.5 min-w-0">
+                  <button onclick="jogDirection('zup')" class="jog-btn jog-btn-compact w-full">▲ Focus Up (+Z)</button>
+                  <button onclick="jogDirection('zdown')" class="jog-btn jog-btn-compact w-full">▼ Focus Down (-Z)</button>
+                  <button onclick="quickAction('autofocus')" class="jog-btn jog-btn-compact jog-btn-autofocus w-full bg-teal-950/60 text-teal-300 border-teal-500/40">🎯 Auto Focus</button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-
-        <!-- Manual Jog Controller -->
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm">
-          <div class="flex items-center justify-between mb-3">
-            <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center space-x-2">
-              <i data-lucide="gamepad-2" class="w-4 h-4 text-teal-400"></i>
-              <span>Manual Jog Controls</span>
-            </h3>
-            <span class="text-[10px] text-slate-500 font-mono">1k ≈ 0.12mm</span>
-          </div>
-
-          <!-- Step Size Selector -->
-          <div class="mb-3 flex items-center justify-between text-xs">
-            <span class="text-slate-400 font-medium">Step:</span>
-            <div class="flex space-x-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
-              <button type="button" onclick="setJogStep(100)" id="jog-step-100" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">100 (12μm)</button>
-              <button type="button" onclick="setJogStep(1000)" id="jog-step-1000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">1k (0.1mm)</button>
-              <button type="button" onclick="setJogStep(5000)" id="jog-step-5000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition bg-teal-500/20 text-teal-300 border border-teal-500/30">5k (0.6mm)</button>
-              <button type="button" onclick="setJogStep(20000)" id="jog-step-20000" class="px-2 py-0.5 rounded-lg text-[10px] font-mono transition text-slate-400 hover:text-slate-200">20k (2.4mm)</button>
-            </div>
-          </div>
-
-          <div class="flex flex-col items-center space-y-2">
-            <button onclick="jogDirection('up')" class="jog-btn">▲ +Y</button>
-            <div class="flex space-x-2">
-              <button onclick="jogDirection('left')" class="jog-btn">◀ -X</button>
-              <button onclick="quickAction('zero')" class="jog-btn bg-slate-800 text-amber-400 border-amber-500/30">Zero</button>
-              <button onclick="jogDirection('right')" class="jog-btn">+X ▶</button>
-            </div>
-            <button onclick="jogDirection('down')" class="jog-btn">▼ -Y</button>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-slate-800">
-            <button onclick="jogDirection('zup')" class="jog-btn">Focus Up (+Z)</button>
-            <button onclick="jogDirection('zdown')" class="jog-btn">Focus Down (-Z)</button>
-            <button onclick="quickAction('autofocus')" class="jog-btn bg-teal-950/60 text-teal-300 border-teal-500/40 col-span-2">🎯 Auto Focus</button>
           </div>
         </div>
 
