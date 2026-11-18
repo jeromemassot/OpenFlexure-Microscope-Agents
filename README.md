@@ -20,38 +20,62 @@ Designed to connect an OpenFlexure microscope running on a **Raspberry Pi 4** (o
 
 ## Architecture Overview
 
-```
-     +-----------------------------------+   +-----------------------------------+
-     |     Web UI Lab Console (:8080)    |   |   External AI / MCP Clients       |
-     |  Chat, Live MJPEG, Jog & .env UI  |   | (Claude, Cursor, Antigravity, ADK)|
-     +-----------------+-----------------+   +-----------------+-----------------+
-                       |                                       |
-                       v                                       |
-         +---------------------------+                         |
-         |  Google ADK Runner/Agent  |                         |
-         +-------------+-------------+                         |
-                       |                                       |
-         +-------------+-------------+                         |
-         |                           |                         |
-         v                           v                         v
-[ Option A: Direct ADK Tools ]    [ Option B: FastMCP Server (stdio / SSE / HTTP) ]
-openflexure_agent.adk.direct_tools          openflexure_agent.mcp.server
-         |                                             |
-         +----------------------+----------------------+
-                                |
-                                v
-              +-----------------------------------+
-              |     OpenFlexure Python Client     |
-              | (Async HTTPX, Pydantic, Polling,  |
-              |  6-Point Readiness Diagnostics)   |
-              +-----------------+-----------------+
-                                |
-                                v  (HTTP REST API v2.10.1 / In-Process ASGI)
-              +-----------------------------------+
-              |   OpenFlexure Server on RPi 4     |
-              |   (or Built-in Mock Simulator)    |
-              |   http://microscope.local:5000    |
-              +-----------------------------------+
+```mermaid
+flowchart TD
+    subgraph Interfaces["User & External Client Layer"]
+        Browser["Web UI Dashboard (openflexure-ui :8080)"]
+        ExtMCP["External MCP Hosts (Claude, Cursor, Antigravity)"]
+        CLI["CLI & Python SDK (openflexure-agent)"]
+    end
+
+    subgraph Orchestration["Application & Agent Layer"]
+        FastAPIUI["FastAPI UI Backend & Stream Proxy (ui.app)"]
+        MCPMgr["MCP Subprocess Manager (ui.mcp_manager)"]
+        ADK["Google ADK Runner & Agents (Operator / Scanner)"]
+        Gemini["Gemini 4 Hydrogen & Gemini 3.8 Flash (AI Studio / Vertex AI global)"]
+    end
+
+    subgraph Tooling["Tool & Protocol Layer"]
+        DirectTools["Option A: 15 Direct ADK Tools (adk.direct_tools)"]
+        MCPToolset["ADK McpToolset Adapter (adk.mcp_toolset)"]
+        MCPServer["Option B: FastMCP Server - 21 Tools, 3 Resources, 2 Prompts (mcp.server)"]
+    end
+
+    subgraph ClientLayer["Core Client & Storage Layer"]
+        OFClient["OpenFlexure Async Client - 9 Subsystems & Action Polling (client)"]
+        Readiness["6-Point Hardware Readiness Diagnostics (client.readiness)"]
+        LocalStore["Local Capture Sync (captures/)"]
+    end
+
+    subgraph Backends["Microscope Hardware & Simulation Layer"]
+        RPi["OpenFlexure Server v2.10.1 on Raspberry Pi 4 (http://microscope.local:5000)"]
+        Mock["FastAPI Mock Simulator (In-Process ASGI or openflexure-mock :5000)"]
+    end
+
+    Browser -->|"Chat, Settings & Quick Actions"| FastAPIUI
+    Browser -.->|"Direct MJPEG Stream (with Proxy Fallback)"| RPi
+    FastAPIUI -->|"Agent Turns"| ADK
+    FastAPIUI -->|"Start / Stop / Logs"| MCPMgr
+    FastAPIUI -->|"Manual Jog, Stream Proxy & Self-Test"| OFClient
+    CLI --> ADK
+    CLI --> OFClient
+
+    ADK <-->|"GenerateContent (v1beta / v1beta1)"| Gemini
+    ADK --> DirectTools
+    ADK --> MCPToolset
+    MCPToolset -->|"stdio"| MCPServer
+    MCPMgr -.->|"Spawns SSE Process (:8000)"| MCPServer
+    ExtMCP -->|"stdio / SSE / Streamable HTTP"| MCPServer
+
+    DirectTools --> OFClient
+    MCPServer --> OFClient
+    DirectTools -->|"Auto-Download JPEGs"| LocalStore
+    MCPServer -->|"Auto-Download JPEGs"| LocalStore
+    FastAPIUI -->|"Auto-Download JPEGs"| LocalStore
+
+    OFClient <--> Readiness
+    OFClient -->|"HTTP REST API v2.10.1"| RPi
+    OFClient -->|"OPENFLEXURE_MOCK_MODE=true"| Mock
 ```
 
 ---
