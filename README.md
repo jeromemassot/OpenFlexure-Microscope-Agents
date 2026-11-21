@@ -28,23 +28,23 @@ flowchart TD
         CLI["CLI & Python SDK (openflexure-agent)"]
     end
 
-    subgraph Orchestration["Application & Agent Layer"]
+    subgraph Orchestration["Application & Multi-Agent Layer"]
         FastAPIUI["FastAPI UI Backend & Stream Proxy (ui.app)"]
         MCPMgr["MCP Subprocess Manager (ui.mcp_manager)"]
-        ADK["Google ADK Runner & Agents (Operator / Scanner)"]
+        ADK["Google ADK Runner & 3-Agent Team (Operator / Medical Assistant / Scanner)"]
         Gemini["Gemini 4 Hydrogen & Gemini 3.8 Flash (AI Studio / Vertex AI global)"]
     end
 
     subgraph Tooling["Tool & Protocol Layer"]
-        DirectTools["Option A: 15 Direct ADK Tools (adk.direct_tools)"]
+        DirectTools["Option A: 16 Direct ADK Tools + Multimodal Vision Callback (adk.direct_tools)"]
         MCPToolset["ADK McpToolset Adapter (adk.mcp_toolset)"]
-        MCPServer["Option B: FastMCP Server - 21 Tools, 3 Resources, 2 Prompts (mcp.server)"]
+        MCPServer["Option B: FastMCP Server - 22 Tools, 3 Resources, 3 Prompts (mcp.server)"]
     end
 
     subgraph ClientLayer["Core Client & Storage Layer"]
         OFClient["OpenFlexure Async Client - 9 Subsystems & Action Polling (client)"]
         Readiness["6-Point Hardware Readiness Diagnostics (client.readiness)"]
-        LocalStore["Local Capture Sync (captures/)"]
+        LocalStore["Local Capture & Tile Scan Sync (OPENFLEXURE_DEFAULT_CAPTURE_DIR)"]
     end
 
     subgraph Backends["Microscope Hardware & Simulation Layer"]
@@ -85,17 +85,23 @@ flowchart TD
 - **Typed Python Client Library (`openflexure_agent.client`)**:
   - Complete asynchronous API coverage for OpenFlexure v2.10.1 across 9 subsystems: `stage`, `camera`, `autofocus`, `mapping`, `scan`, `captures`, `storage`, `zipbuilder`, and `system`.
   - **Intelligent Action Polling**: Transparently polls `/api/v2/actions/{task_id}` until hardware movements, autofocus routines, captures, or scans finish (`wait=True`), with configurable timeouts and structured error reporting.
+  - **Live Snapshot & MJPEG Frame Extraction**: `CameraClient.get_snapshot()` acquires a live JPEG snapshot (`/api/v2/streams/snapshot`) and automatically falls back to parsing a complete JPEG frame directly from the `multipart/x-mixed-replace` live MJPEG stream (`/api/v2/streams/mjpeg`).
   - **6-Point Readiness Diagnostics (`openflexure_agent.client.readiness`)**: Automated hardware self-test verifying controller/Sangaboard identity, live JPEG snapshot stream, stage telemetry, safe actuator motion (`±1000` microsteps on X), focal sharpness evaluation, and capture gallery storage.
-  - **Automatic Local Capture Sync**: Full-resolution captures taken via agent/MCP tools or the Web UI are saved on the microscope and automatically downloaded locally into a configurable directory (`OPENFLEXURE_DEFAULT_CAPTURE_DIR`, default `captures/`).
+  - **Automatic Local Capture & Tile Scan Sync**: All single captures, field inspections, and multi-tile grid scans taken by agents or the Web UI are automatically downloaded locally into the directory configured by `OPENFLEXURE_DEFAULT_CAPTURE_DIR` in `.env` (default `captures/`). For multi-tile grid scans, the agent asks the user for a target folder name first and saves all acquired tile JPEGs into `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/<folder_name>/`.
 - **Model Context Protocol (MCP) Server (`openflexure_agent.mcp`)**:
-  - FastMCP server exposing **21 tools**, **3 resources** (`microscope://state`, `microscope://settings`, `microscope://logs`), and **2 workflow prompts** (`find_and_capture_sample`, `grid_scan_area`).
+  - FastMCP server exposing **22 tools**, **3 resources** (`microscope://state`, `microscope://settings`, `microscope://logs`), and **3 workflow prompts** (`find_and_capture_sample`, `grid_scan_area`, `classify_sample_tissue`).
   - Supports `stdio`, `sse`, and `streamable-http` transports.
-- **Google Agent Development Kit (ADK) Integration (`openflexure_agent.adk`)**:
-  - **15 Direct Function Tools** (`OpenFlexureDirectTools`) with graceful error discrimination—distinguishing offline/unreachable hardware (`hardware_offline`) from operational errors (`error`) so agents can continue chatting and planning protocols even without hardware attached.
+- **Google Agent Development Kit (ADK) Multi-Agent Integration (`openflexure_agent.adk`)**:
+  - **Hierarchical 3-Agent Team with Automatic Delegation**:
+    1. **`microscope_operator` (OpenFlexure Microscope AI Operator)**: Root orchestrator and primary lab assistant handling 3D stage control, autofocus, single captures, pixel navigation, 6-point hardware readiness diagnostics, and automatic routing (`transfer_to_agent`) to specialist sub-agents.
+    2. **`medical_assistant` (OpenFlexure Medical & Histopathology Assistant)**: Biomedical and histological vision specialist that inspects the live microscope stream (`inspect_microscope_field`), describes what is visible through the microscope, identifies cellular and histological structures, and proposes a structured tissue classification with morphological rationale and differential diagnoses.
+    3. **`scanner_specialist` (OpenFlexure Automated Scanning Specialist)**: Multi-tile 3D grid scanning specialist (`run_tile_scan`) that prompts the user for a target subfolder name and downloads all tile captures into `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/<folder_name>/`.
+  - **Multimodal Live Stream Vision (`_inject_microscope_vision_callback`)**: Built-in ADK `before_model_callback` automatically attaches live JPEG frames (`image/jpeg`) acquired by `inspect_microscope_field`, `get_live_snapshot`, or `capture_image` directly as multimodal `inline_data` parts so Gemini visually inspects the actual specimen pixels in both Direct Tools and MCP Toolset modes.
+  - **16 Direct Function Tools** (`OpenFlexureDirectTools`) with graceful error discrimination—distinguishing offline/unreachable hardware (`hardware_offline`) from operational errors (`error`) so agents can continue chatting and planning protocols even without hardware attached.
   - **`McpToolset` Adapter** connecting Google ADK agents to the OpenFlexure MCP server over `stdio`.
-  - **Smart Gemini 4 Endpoint Routing**: Pre-configured specialist agents (`MicroscopeOperatorAgent` and `AutonomousScannerAgent`) automatically target `gemini-4-hydrogen` (or `gemini-3.8-flash`) and resolve Vertex AI endpoints to `global` (`https://aiplatform.googleapis.com/`, or `us` / `eu` multi-regions) even if a legacy regional value was stored in `.env`.
+  - **Smart Gemini 4 Endpoint Routing**: Agents automatically target `gemini-4-hydrogen` (or `gemini-3.8-flash`) and resolve Vertex AI endpoints to `global` (`https://aiplatform.googleapis.com/`, or `us` / `eu` multi-regions) even if a legacy regional value was stored in `.env`.
 - **Interactive Web UI Dashboard (`openflexure-ui`)**:
-  - **Operator Chat Console**: Conversational control with Gemini model selection (**Gemini 4 Hydrogen**, **Gemini 3.8 Flash**), Direct vs. MCP Toolset transport toggle, quick-action prompt chips, and collapsible JSON tool-call execution traces.
+  - **Multi-Agent Chat Console with Full GFM Markdown Rendering**: Conversational control with automatic specialist routing (`microscope_operator`, `medical_assistant`, `scanner_specialist`), Gemini model selection (**Gemini 4 Hydrogen**, **Gemini 3.8 Flash**), Direct vs. MCP Toolset transport toggle, quick-action prompt chips (including **🧬 Classify Tissue**), collapsible JSON tool-call execution traces, and rich **GitHub-Flavored Markdown** rendering (Marked.js + DOMPurify with offline parser fallback).
   - **Live Camera Viewport & Compact Stage/Jog Controls**: Direct hardware MJPEG live stream with automatic server-proxy fallback (`/api/microscope/stream`) and single-frame Snapshot mode, paired with a compact merged **Stage & Manual Jog** card—vertically stacked `(x, y, z)` microstep readouts and focal sharpness meter on the left, alongside the step-size selector (`100` / 12μm, `1k` / 0.1mm, `5k` / 0.6mm, `20k` / 2.4mm), 3×3 XY cross-pad, Zero Stage, and Z / Auto Focus controls on the right—plus a collapsible **Readiness Check** panel.
   - **MCP Server Manager**: Start/stop a background SSE MCP server process, monitor PID/uptime/console logs, and inspect all registered MCP tools.
   - **Environment & Auth Setup**: Manage `.env` settings in the browser, toggle Mock Mode, set the local capture folder, configure **Google AI Studio** (`GOOGLE_API_KEY`) or **Google Cloud Vertex AI** (`GOOGLE_GENAI_USE_VERTEXAI`, project, `global` location, service account JSON / ADC), and run one-click Gemini credential & microscope connection checks. Includes **Light / Dark / System** theme switching.
@@ -194,7 +200,7 @@ openflexure-mcp [--base-url URL] [--mock] [--transport stdio|sse|streamable-http
 openflexure-mock [--host 127.0.0.1] [--port 5000]
 
 # 4. ADK Agent CLI Loader
-openflexure-agent [--mcp] [--model gemini-4-hydrogen] [--base-url URL] [prompt ...]
+openflexure-agent [--role operator|scanner|medical_assistant] [--mcp] [--model gemini-4-hydrogen] [--base-url URL] [prompt ...]
 ```
 
 ---
@@ -274,23 +280,23 @@ Add the server to your `claude_desktop_config.json` (or `.cursor/mcp.json`):
 
 ## MCP Reference
 
-### Tools (21)
+### Tools (22)
 
 | Tool Name | Subsystem | Description |
 | :--- | :--- | :--- |
 | `move_stage` | Stage | Move stage along X, Y, Z in microsteps (relative or absolute). |
 | `zero_stage` | Stage | Reset current stage coordinates to origin `(0, 0, 0)`. |
 | `get_stage_position` | Stage | Read live stage coordinates `(x, y, z)` in microsteps. |
-| `capture_image` | Camera | Capture full-res image on microscope and auto-download locally to `OPENFLEXURE_DEFAULT_CAPTURE_DIR`. |
+| `capture_image` | Camera | Capture full-res image on microscope, auto-download locally to `OPENFLEXURE_DEFAULT_CAPTURE_DIR`, and attach for multimodal vision. |
 | `capture_ram_image` | Camera | Take a fast volatile capture held in RAM without writing to SD storage. |
-| `get_live_snapshot_info` | Camera | Acquire a live stream JPEG snapshot frame and return format/size metadata. |
+| `get_live_snapshot_info` | Camera | Acquire a live stream JPEG snapshot frame, save locally, and attach for multimodal vision. |
 | `control_preview` | Camera | Start or stop the onboard GPU hardware preview display (HDMI). |
 | `run_autofocus` | Autofocus | Run standard automated Z-axis autofocus search routine. |
 | `run_fast_autofocus` | Autofocus | Run fast down-up-down-up autofocus routine. |
 | `measure_sharpness` | Autofocus | Measure real-time focal sharpness metric without moving the stage. |
 | `move_by_image_pixels` | Mapping | Translate stage by `(x_pixels, y_pixels)` in camera image coordinates. |
 | `get_camera_stage_calibration` | Mapping | Retrieve camera-to-stage calibration matrix and pixel scaling. |
-| `run_tile_scan` | Scan | Execute an automated `grid_x × grid_y × grid_z` multi-field tile scan. |
+| `run_tile_scan` | Scan | Execute an automated `grid_x × grid_y × grid_z` multi-field tile scan and download all tiles into `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/<folder_name>/`. |
 | `list_captures` | Gallery | List all saved image captures stored on the microscope. |
 | `get_capture_details` | Gallery | Retrieve metadata details for a specific capture UUID. |
 | `delete_capture` | Gallery | Delete an image capture from microscope storage. |
@@ -299,8 +305,9 @@ Add the server to your `claude_desktop_config.json` (or `.cursor/mcp.json`):
 | `update_microscope_settings` | System | Update camera exposure, ISO, resolution, or stage parameters. |
 | `get_microscope_logs` | System | Fetch the recent system log buffer from the Raspberry Pi. |
 | `test_microscope_readiness` | Diagnostics | Run the 6-point hardware readiness self-test (controller, stream, telemetry, `±1000` step motion, sharpness, storage). |
+| `inspect_microscope_field` | Medical / Vision | Acquire or load the current microscope field of view with stage coordinates, sharpness evaluation, and multimodal JPEG attachment for histological analysis. |
 
-### Resources (3) & Prompts (2)
+### Resources (3) & Prompts (3)
 
 | Type | Identifier | Description |
 | :--- | :--- | :--- |
@@ -308,7 +315,8 @@ Add the server to your `claude_desktop_config.json` (or `.cursor/mcp.json`):
 | **Resource** | `microscope://settings` | JSON representation of active camera and stage settings. |
 | **Resource** | `microscope://logs` | Recent system log buffer from the microscope server. |
 | **Prompt** | `find_and_capture_sample` | Guided workflow to verify focus, run autofocus if needed, and capture a tagged specimen image. |
-| **Prompt** | `grid_scan_area` | Guided workflow to execute and verify a `rows × cols` multi-tile scan. |
+| **Prompt** | `grid_scan_area` | Guided workflow to ask for a target folder name, execute a `rows × cols` multi-tile scan, and save tiles locally. |
+| **Prompt** | `classify_sample_tissue` | Guided histopathology workflow to inspect the live field of view, describe morphology, identify cellular structures, and propose a tissue classification. |
 
 ---
 
@@ -368,17 +376,21 @@ agent = Agent(
 )
 ```
 
-### 4. Pre-configured Specialist Agents
+### 4. Pre-configured Multi-Agent Hierarchy & Specialist Agents
 ```python
 from openflexure_agent.adk.agent import (
     create_microscope_operator_agent,
+    create_medical_assistant_agent,
     create_autonomous_scanner_agent,
 )
 
-# Interactive lab operator with readiness diagnostics and offline-safe chat guardrails
+# Root orchestrator agent (includes medical_assistant and scanner_specialist as sub_agents)
 operator = create_microscope_operator_agent(model="gemini-4-hydrogen", use_mcp=False)
 
-# Multi-tile grid scanning specialist
+# Standalone Medical & Histopathology Assistant (live vision description, structure ID & tissue classification)
+medical = create_medical_assistant_agent(model="gemini-4-hydrogen", use_mcp=False)
+
+# Standalone Multi-tile Grid Scanning Specialist
 scanner = create_autonomous_scanner_agent(model="gemini-4-hydrogen", use_mcp=False)
 ```
 
@@ -391,7 +403,7 @@ OpenFlexure-Microscope-Agents/
 ├── docs/
 │   └── openflexure-microscope-api-V2.10.1.yaml  # OpenAPI v2.10.1 specification
 ├── openflexure_agent/
-│   ├── adk/                                     # Google ADK agents, direct tools & McpToolset
+│   ├── adk/                                     # Google ADK 3-agent team, direct tools & McpToolset
 │   │   ├── agent.py
 │   │   ├── direct_tools.py
 │   │   └── mcp_toolset.py
@@ -408,14 +420,14 @@ OpenFlexure-Microscope-Agents/
 │   │   ├── storage.py
 │   │   ├── system.py
 │   │   └── zipbuilder.py
-│   ├── mcp/                                     # FastMCP server (21 tools, 3 resources, 2 prompts)
+│   ├── mcp/                                     # FastMCP server (22 tools, 3 resources, 3 prompts)
 │   │   └── server.py
 │   ├── mock/                                    # Hardware-free FastAPI OpenFlexure v2.10.1 simulator
 │   │   └── mock_server.py
 │   ├── ui/                                      # FastAPI Web UI backend, MCP process manager & SPA
 │   │   ├── app.py
 │   │   ├── mcp_manager.py
-│   │   ├── static/                              # Frontend JS & Light/Dark CSS
+│   │   ├── static/                              # Frontend JS & Light/Dark + GFM Markdown CSS
 │   │   └── templates/                           # Tailwind CSS dashboard template
 │   ├── cli.py                                   # Unified CLI entry points
 │   └── config.py                                # Pydantic Settings & .env synchronization
