@@ -773,6 +773,16 @@ async function loadMCPTools() {
 
 // --- Agent Console & Chat ---
 
+const AGENT_AUTHOR_LABELS = {
+  microscope_operator: "OpenFlexure AI Operator",
+  medical_assistant: "Medical & Histology Assistant",
+  scanner_specialist: "Automated Scanner Specialist",
+};
+
+function getAgentAuthorLabel(author) {
+  return AGENT_AUTHOR_LABELS[author] || "OpenFlexure AI Operator";
+}
+
 function onModelChange(val) {
   currentModel = val;
   updateModelBadge(val);
@@ -810,8 +820,8 @@ function clearChat() {
         <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
-        <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Operator</p>
-        <p class="text-slate-300">New session started. To verify that all microscope subsystems, camera stream, and stage actuators are ready, would you like me to run the readiness test routine?</p>
+        <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Multi-Agent Team</p>
+        <p class="text-slate-300">New session started with our 3-agent team: <strong>Microscope Operator</strong>, <strong>Medical &amp; Histopathology Assistant</strong>, and <strong>Automated Scanner Specialist</strong>. Would you like me to run the readiness test routine?</p>
         <div class="mt-3 flex items-center space-x-2">
           <button type="button" onclick="triggerReadinessTestFromChat()" class="px-3 py-1.5 bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition">
             <i data-lucide="play-circle" class="w-3.5 h-3.5 text-teal-400"></i>
@@ -837,9 +847,7 @@ async function handleChatSubmit(e) {
   // 1. Append User Message Bubble
   const userHtml = `
     <div class="flex justify-end space-x-3 max-w-full">
-      <div class="bg-teal-600 text-slate-950 font-medium rounded-2xl rounded-tr-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 break-words whitespace-pre-wrap">
-        ${escapeHtml(message)}
-      </div>
+      <div class="bg-teal-600 text-slate-950 font-medium rounded-2xl rounded-tr-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 break-words whitespace-pre-wrap">${escapeHtml(message)}</div>
     </div>
   `;
   messagesContainer.insertAdjacentHTML("beforeend", userHtml);
@@ -917,6 +925,7 @@ async function handleChatSubmit(e) {
       `;
     }
 
+    const activeAuthorLabel = getAgentAuthorLabel(data.agent_author);
     const agentHtml = `
       <div class="flex space-x-3 max-w-full">
         <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
@@ -924,11 +933,11 @@ async function handleChatSubmit(e) {
         </div>
         <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
           <div class="flex items-center justify-between mb-1">
-            <span class="font-medium text-teal-400 text-xs">OpenFlexure AI Operator</span>
+            <span class="font-medium text-teal-400 text-xs">${escapeHtml(activeAuthorLabel)}</span>
             <span class="text-[10px] text-slate-500 font-mono">${data.model_used || currentModel}</span>
           </div>
           ${toolCallsHtml}
-          <div class="text-slate-200 whitespace-pre-wrap break-words leading-relaxed">${formatMarkdown(data.response)}</div>
+          <div class="markdown-content break-words">${formatMarkdown(data.response)}</div>
         </div>
       </div>
     `;
@@ -960,14 +969,133 @@ async function handleChatSubmit(e) {
 
 function formatMarkdown(text) {
   if (!text) return "";
-  let formatted = escapeHtml(text);
-  // Bold: **text**
-  formatted = formatted.replace(/\*\*(.*?)\*\*/g, '<strong class="font-semibold text-slate-100">$1</strong>');
-  // Inline code: `code`
-  formatted = formatted.replace(/`([^`]+)`/g, '<code class="bg-slate-950 px-1.5 py-0.5 rounded text-teal-300 font-mono text-[11px] break-all border border-slate-800">$1</code>');
-  // Bullet items at beginning of line
-  formatted = formatted.replace(/^[*-]\s+(.+)$/gm, '• $1');
-  return formatted;
+
+  // 1. Primary path: full GitHub-Flavored Markdown via Marked.js + DOMPurify
+  if (window.marked && typeof window.marked.parse === "function") {
+    try {
+      const rawHtml = window.marked.parse(String(text), {
+        gfm: true,
+        breaks: true,
+      });
+      if (window.DOMPurify && typeof window.DOMPurify.sanitize === "function") {
+        return window.DOMPurify.sanitize(rawHtml, { USE_PROFILES: { html: true } });
+      }
+      return rawHtml;
+    } catch (err) {
+      console.warn("Marked parser failed, falling back to built-in Markdown parser:", err);
+    }
+  }
+
+  // 2. Offline fallback parser (headings, fenced code blocks, lists, bold, italic, inline code, links)
+  const codeBlocks = [];
+  let src = String(text).replace(/\r\n/g, "\n");
+
+  // Extract fenced code blocks ```lang ... ```
+  src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(`<pre><code>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
+    return `@@CODEBLOCK_${idx}@@`;
+  });
+
+  const formatInline = (line) => {
+    let s = escapeHtml(line);
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    return s;
+  };
+
+  const lines = src.split("\n");
+  const out = [];
+  let inUl = false;
+  let inOl = false;
+
+  const closeLists = () => {
+    if (inUl) {
+      out.push("</ul>");
+      inUl = false;
+    }
+    if (inOl) {
+      out.push("</ol>");
+      inOl = false;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+
+    if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) {
+      closeLists();
+      out.push(trimmed);
+      continue;
+    }
+
+    if (!trimmed) {
+      closeLists();
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      closeLists();
+      out.push("<hr>");
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      closeLists();
+      const level = headingMatch[1].length;
+      out.push(`<h${level}>${formatInline(headingMatch[2])}</h${level}>`);
+      continue;
+    }
+
+    const quoteMatch = trimmed.match(/^>\s*(.+)$/);
+    if (quoteMatch) {
+      closeLists();
+      out.push(`<blockquote><p>${formatInline(quoteMatch[1])}</p></blockquote>`);
+      continue;
+    }
+
+    const ulMatch = trimmed.match(/^[*-]\s+(.+)$/);
+    if (ulMatch) {
+      if (inOl) {
+        out.push("</ol>");
+        inOl = false;
+      }
+      if (!inUl) {
+        out.push("<ul>");
+        inUl = true;
+      }
+      out.push(`<li>${formatInline(ulMatch[1])}</li>`);
+      continue;
+    }
+
+    const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+    if (olMatch) {
+      if (inUl) {
+        out.push("</ul>");
+        inUl = false;
+      }
+      if (!inOl) {
+        out.push("<ol>");
+        inOl = true;
+      }
+      out.push(`<li>${formatInline(olMatch[1])}</li>`);
+      continue;
+    }
+
+    closeLists();
+    out.push(`<p>${formatInline(rawLine)}</p>`);
+  }
+
+  closeLists();
+
+  let html = out.join("\n");
+  codeBlocks.forEach((blockHtml, idx) => {
+    html = html.replace(`@@CODEBLOCK_${idx}@@`, blockHtml);
+  });
+  return html;
 }
 
 function escapeHtml(text) {

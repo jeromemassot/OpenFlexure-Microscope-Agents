@@ -8,8 +8,11 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Marked.js & DOMPurify for Markdown Rendering -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="/static/style.css?v=2.3">
+  <link rel="stylesheet" href="/static/style.css?v=2.4">
 </head>
 <body class="h-full flex flex-col font-sans antialiased overflow-hidden">
 
@@ -137,9 +140,9 @@
               <i data-lucide="bot" class="w-4 h-4 text-teal-400"></i>
             </div>
             <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
-              <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Operator</p>
+              <p class="font-medium text-teal-400 mb-1">OpenFlexure AI Multi-Agent Team</p>
               <p class="text-slate-300">
-                Hello! I am ready to operate the OpenFlexure microscope. To confirm that the microscope hardware, camera stream, and stage actuators are operating properly for this session, I recommend running the diagnostic readiness self-test.
+                Hello! Our 3-agent microscopy team is ready: <strong>Microscope Operator</strong> (stage control, autofocus, captures &amp; readiness diagnostics), <strong>Medical &amp; Histopathology Assistant</strong> (visual description of the live stream, cellular structure identification &amp; tissue classification), and <strong>Automated Scanner Specialist</strong> (multi-tile grid scanning). To confirm that all hardware subsystems are operating properly for this session, I recommend running the diagnostic readiness self-test.
               </p>
               <div class="mt-3 flex items-center space-x-2">
                 <button type="button" onclick="triggerReadinessTestFromChat()" class="px-3 py-1.5 bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition">
@@ -160,6 +163,7 @@
           <button onclick="sendQuickPrompt('Measure current sharpness and run autofocus')" class="chip-btn">🎯 Find Focus</button>
           <button onclick="sendQuickPrompt('Capture a high-resolution image tagged with specimen-1')" class="chip-btn">📸 Capture Image</button>
           <button onclick="sendQuickPrompt('Perform a 2x2 tile scan of the specimen area')" class="chip-btn">🗺️ 2x2 Tile Scan</button>
+          <button onclick="sendQuickPrompt('Inspect the current microscope field of view, describe what you see, identify cellular and histological structures, and propose a classification of the visible tissue sample.')" class="chip-btn border-indigo-700/60 text-indigo-300 font-medium">🧬 Classify Tissue</button>
         </div>
 
         <!-- Chat Input Bar -->
@@ -620,6 +624,6 @@
 
   </main>
 
-  <script src="/static/app.js?v=2.3"></script>
+  <script src="/static/app.js?v=2.5"></script>
 </body>
 </html>

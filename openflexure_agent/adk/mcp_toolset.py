@@ -28,6 +28,7 @@ def create_openflexure_mcp_toolset(
     env = {
         "OPENFLEXURE_BASE_URL": url,
         "OPENFLEXURE_MOCK_MODE": "true" if is_mock else "false",
+        "OPENFLEXURE_DEFAULT_CAPTURE_DIR": cfg.default_capture_dir,
     }
     if cfg.google_api_key:
         env["GOOGLE_API_KEY"] = cfg.google_api_key

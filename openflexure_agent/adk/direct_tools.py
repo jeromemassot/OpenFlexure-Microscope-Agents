@@ -1,9 +1,12 @@
 """Direct Google ADK Tool functions for OpenFlexure Microscope control."""
 
+import base64
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import httpx
 from openflexure_agent.client.api_client import OpenFlexureAPIError, OpenFlexureClient
+from openflexure_agent.config import get_settings
 
 
 class OpenFlexureDirectTools:
@@ -11,6 +14,20 @@ class OpenFlexureDirectTools:
 
     def __init__(self, client: Optional[OpenFlexureClient] = None):
         self.client = client or OpenFlexureClient()
+
+    def _get_base_capture_dir(self) -> Path:
+        """Resolve the configured base capture directory from settings (.env)."""
+        cfg = get_settings()
+        base_str = cfg.default_capture_dir or self.client.settings.default_capture_dir or "captures"
+        save_dir = Path(base_str).expanduser()
+        save_dir.mkdir(parents=True, exist_ok=True)
+        return save_dir
+
+    @staticmethod
+    def _sanitize_folder_name(folder_name: str) -> str:
+        """Sanitize a user-provided folder name into a safe relative subfolder name."""
+        cleaned = re.sub(r'[<>:"/\\|?*]+', "_", folder_name.strip()).strip(". ")
+        return cleaned or "tile_scan"
 
     def _handle_error(self, tool_name: str, err: Exception) -> Dict[str, Any]:
         """Graceful error response returned to the LLM agent.
@@ -114,21 +131,21 @@ class OpenFlexureDirectTools:
                 wait=True,
             )
             local_path = None
+            img_bytes = None
             if action.output and isinstance(action.output, dict):
                 cid = action.output.get("id")
                 cname = action.output.get("name") or (f"{filename}.jpeg" if filename and not filename.endswith(".jpeg") else "capture.jpeg")
                 if cid:
                     try:
                         img_bytes = await self.client.captures.download(cid, cname)
-                        save_dir = Path(self.client.settings.default_capture_dir).expanduser()
-                        save_dir.mkdir(parents=True, exist_ok=True)
+                        save_dir = self._get_base_capture_dir()
                         dest_file = save_dir / cname
                         dest_file.write_bytes(img_bytes)
                         local_path = str(dest_file.resolve())
                     except Exception:
                         pass
 
-            res = {
+            res: Dict[str, Any] = {
                 "status": "success",
                 "action_id": action.id,
                 "output": action.output,
@@ -136,6 +153,10 @@ class OpenFlexureDirectTools:
             if local_path:
                 res["local_path"] = local_path
                 res["saved_locally"] = True
+            if img_bytes:
+                res["_inline_image_b64"] = base64.b64encode(img_bytes).decode("ascii")
+                res["_inline_image_mime"] = "image/jpeg"
+                res["visual_attached"] = True
             return res
         except Exception as e:
             return self._offline_error("capture_image", e)
@@ -149,13 +170,20 @@ class OpenFlexureDirectTools:
             return self._offline_error("capture_ram_image", e)
 
     async def get_live_snapshot(self) -> Dict[str, Any]:
-        """Acquire a live JPEG snapshot frame from the camera stream."""
+        """Acquire a live JPEG snapshot frame from the camera stream and attach it for visual inspection."""
         try:
             img_bytes = await self.client.camera.get_snapshot()
+            save_dir = self._get_base_capture_dir()
+            dest_file = save_dir / "live_stream_snapshot.jpeg"
+            dest_file.write_bytes(img_bytes)
             return {
                 "format": "jpeg",
                 "size_bytes": len(img_bytes),
                 "status": "acquired",
+                "local_path": str(dest_file.resolve()),
+                "visual_attached": True,
+                "_inline_image_b64": base64.b64encode(img_bytes).decode("ascii"),
+                "_inline_image_mime": "image/jpeg",
             }
         except Exception as e:
             return self._offline_error("get_live_snapshot", e)
@@ -229,6 +257,7 @@ class OpenFlexureDirectTools:
 
     async def run_tile_scan(
         self,
+        folder_name: str,
         grid_x: int = 3,
         grid_y: int = 3,
         grid_z: int = 1,
@@ -239,9 +268,12 @@ class OpenFlexureDirectTools:
         fast_autofocus: bool = True,
         filename: str = "scan",
     ) -> Dict[str, Any]:
-        """Run an automated multi-tile grid scan across the specimen.
+        """Run an automated multi-tile grid scan across the specimen and save all captured tile images locally into `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/<folder_name>/`.
+
+        IMPORTANT: Before calling this tool, always ask the user for the `folder_name` where the tiles should be saved if they have not provided one yet.
 
         Args:
+            folder_name: Name of the subfolder (inside the configured default capture directory) where all tile images from this scan will be saved.
             grid_x: Number of fields along X axis.
             grid_y: Number of fields along Y axis.
             grid_z: Number of Z slices.
@@ -250,9 +282,22 @@ class OpenFlexureDirectTools:
             stride_z: Motor microstep distance between Z slices.
             autofocus_dz: Autofocus search range at each tile.
             fast_autofocus: Use fast autofocus algorithm.
-            filename: Base filename for generated tiles.
+            filename: Base filename prefix for generated tiles.
         """
         try:
+            safe_folder = self._sanitize_folder_name(folder_name)
+            base_dir = self._get_base_capture_dir()
+            scan_dir = base_dir / safe_folder
+            scan_dir.mkdir(parents=True, exist_ok=True)
+
+            # Record existing capture IDs before scan so we can also identify newly created captures on real hardware
+            existing_ids = set()
+            try:
+                before_caps = await self.client.captures.list()
+                existing_ids = {c.id for c in before_caps}
+            except Exception:
+                pass
+
             action = await self.client.scan.tile(
                 grid=[grid_x, grid_y, grid_z],
                 stride_size=[stride_x, stride_y, stride_z],
@@ -261,10 +306,44 @@ class OpenFlexureDirectTools:
                 filename=filename,
                 wait=True,
             )
+
+            # Collect capture IDs produced by the tile scan
+            capture_ids: List[str] = []
+            if isinstance(action.output, dict) and isinstance(action.output.get("captures"), list):
+                capture_ids = [str(cid) for cid in action.output["captures"]]
+
+            all_caps_map = {}
+            try:
+                after_caps = await self.client.captures.list()
+                all_caps_map = {c.id: c for c in after_caps}
+                if not capture_ids:
+                    capture_ids = [c.id for c in after_caps if c.id not in existing_ids]
+            except Exception:
+                pass
+
+            saved_files: List[str] = []
+            for idx, cid in enumerate(capture_ids):
+                cap_meta = all_caps_map.get(cid)
+                cname = (cap_meta.name if cap_meta and cap_meta.name else None) or f"{filename}_tile_{idx}.jpeg"
+                if not cname.endswith(".jpeg") and not cname.endswith(".jpg"):
+                    cname = f"{cname}.jpeg"
+                try:
+                    img_bytes = await self.client.captures.download(cid, cname)
+                    dest_file = scan_dir / cname
+                    dest_file.write_bytes(img_bytes)
+                    saved_files.append(str(dest_file.resolve()))
+                except Exception:
+                    pass
+
             return {
                 "status": "success",
                 "action_id": action.id,
                 "output": action.output,
+                "folder_name": safe_folder,
+                "local_folder": str(scan_dir.resolve()),
+                "saved_tiles_count": len(saved_files),
+                "saved_files": saved_files,
+                "saved_locally": len(saved_files) > 0,
             }
         except Exception as e:
             return self._offline_error("run_tile_scan", e)
@@ -301,6 +380,71 @@ class OpenFlexureDirectTools:
         except Exception as e:
             return self._offline_error("test_microscope_readiness", e)
 
+    async def inspect_microscope_field(
+        self,
+        capture_id: Optional[str] = None,
+        run_autofocus_first: bool = False,
+    ) -> Dict[str, Any]:
+        """Acquire or load the current microscope field of view along with stage telemetry and sharpness for histopathological and structural tissue inspection.
+
+        Args:
+            capture_id: Optional existing capture UUID to inspect. If omitted, acquires the current live camera snapshot frame.
+            run_autofocus_first: If True, executes fast autofocus before acquiring the image to ensure cellular structures are sharp.
+        """
+        try:
+            if run_autofocus_first:
+                await self.client.autofocus.fast_autofocus(dz=50, wait=True)
+
+            pos = await self.client.stage.get_position()
+            try:
+                sharp_data = await self.client.autofocus.measure_sharpness()
+                sharpness = sharp_data.get("sharpness")
+            except Exception:
+                sharpness = None
+
+            source = "live_snapshot"
+            capture_meta: Optional[Dict[str, Any]] = None
+            local_path: Optional[str] = None
+
+            if capture_id:
+                cap = await self.client.captures.get(capture_id)
+                capture_meta = cap.model_dump()
+                fname = cap.name or f"{capture_id}.jpeg"
+                img_bytes = await self.client.captures.download(capture_id, fname)
+                source = f"capture:{capture_id}"
+            else:
+                img_bytes = await self.client.camera.get_snapshot()
+
+            save_dir = self._get_base_capture_dir()
+            dest_name = (capture_meta.get("name") if capture_meta else None) or "medical_inspection_fov.jpeg"
+            if not dest_name.endswith(".jpeg") and not dest_name.endswith(".jpg"):
+                dest_name = f"{dest_name}.jpeg"
+            dest_file = save_dir / dest_name
+            dest_file.write_bytes(img_bytes)
+            local_path = str(dest_file.resolve())
+
+            return {
+                "status": "success",
+                "source": source,
+                "format": "jpeg",
+                "size_bytes": len(img_bytes),
+                "local_path": local_path,
+                "position": {"x": pos.x, "y": pos.y, "z": pos.z},
+                "sharpness": sharpness,
+                "capture_metadata": capture_meta,
+                "focus_quality": (
+                    "optimal" if (sharpness is not None and sharpness >= 75.0)
+                    else "moderate" if (sharpness is not None and sharpness >= 40.0)
+                    else "suboptimal_or_unknown"
+                ),
+                "visual_attached": True,
+                "message": "The live microscope frame has been attached as a visual image in this turn for direct pixel inspection.",
+                "_inline_image_b64": base64.b64encode(img_bytes).decode("ascii"),
+                "_inline_image_mime": "image/jpeg",
+            }
+        except Exception as e:
+            return self._offline_error("inspect_microscope_field", e)
+
 
 def get_all_direct_tools(client: Optional[OpenFlexureClient] = None) -> List[Callable]:
     """Get all direct Python tool functions ready to pass into Google ADK Agent(tools=[...])."""
@@ -321,4 +465,5 @@ def get_all_direct_tools(client: Optional[OpenFlexureClient] = None) -> List[Cal
         tools.get_microscope_state,
         tools.get_microscope_logs,
         tools.test_microscope_readiness,
+        tools.inspect_microscope_field,
     ]

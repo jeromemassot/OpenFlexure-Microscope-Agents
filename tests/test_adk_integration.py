@@ -5,7 +5,9 @@ from pathlib import Path
 from httpx import ASGITransport, AsyncClient
 from openflexure_agent.adk.direct_tools import OpenFlexureDirectTools, get_all_direct_tools
 from openflexure_agent.adk.agent import (
+    create_agent_by_role,
     create_autonomous_scanner_agent,
+    create_medical_assistant_agent,
     create_microscope_operator_agent,
 )
 from openflexure_agent.client.api_client import OpenFlexureClient
@@ -55,9 +57,47 @@ async def test_direct_tools_execution(mock_client):
     captures = await tools.list_captures()
     assert len(captures) > 0
 
+    # Tile scan saves tiles in subfolder under default_capture_dir
+    scan_res = await tools.run_tile_scan(folder_name="sample_batch_01", grid_x=2, grid_y=2, filename="batch_scan")
+    assert scan_res["status"] == "success"
+    assert scan_res["folder_name"] == "sample_batch_01"
+    assert scan_res["saved_locally"] is True
+    assert scan_res["saved_tiles_count"] == 4
+    assert Path(scan_res["local_folder"]).exists()
+    for saved_tile in scan_res["saved_files"]:
+        assert Path(saved_tile).exists()
+        assert Path(saved_tile).parent == Path(scan_res["local_folder"])
+
+    # Medical inspection field tool
+    fov_res = await tools.inspect_microscope_field(run_autofocus_first=True)
+    assert fov_res["status"] == "success"
+    assert fov_res["focus_quality"] == "optimal"
+    assert fov_res.get("visual_attached") is True
+    assert "_inline_image_b64" in fov_res
+    assert Path(fov_res["local_path"]).exists()
+
+    # Test vision callback injects inline_data part from function_response
+    from google.genai import types
+    from openflexure_agent.adk.agent import _inject_microscope_vision_callback
+
+    class DummyLlmRequest:
+        def __init__(self, contents):
+            self.contents = contents
+
+    fn_part = types.Part.from_function_response(
+        name="inspect_microscope_field",
+        response=dict(fov_res),
+    )
+    req = DummyLlmRequest(contents=[types.Content(role="user", parts=[fn_part])])
+    _inject_microscope_vision_callback(None, req)
+    assert len(req.contents[0].parts) == 2
+    assert req.contents[0].parts[1].inline_data is not None
+    assert req.contents[0].parts[1].inline_data.mime_type == "image/jpeg"
+    assert "_inline_image_b64" not in req.contents[0].parts[0].function_response.response
+
 
 def test_adk_agent_instantiation(mock_client):
-    # Agent with direct tools (Gemini 4 Hydrogen)
+    # Root orchestrator agent with direct tools and sub_agents (Gemini 4 Hydrogen)
     agent = create_microscope_operator_agent(
         model="gemini-4-hydrogen",
         use_mcp=False,
@@ -65,6 +105,11 @@ def test_adk_agent_instantiation(mock_client):
     )
     assert agent.name == "microscope_operator"
     assert len(agent.tools) > 0
+    sub_agent_names = [sa.name for sa in agent.sub_agents]
+    assert "medical_assistant" in sub_agent_names
+    assert "scanner_specialist" in sub_agent_names
+    assert "medical_assistant" in agent.instruction
+    assert "scanner_specialist" in agent.instruction
 
     # Agent with McpToolset
     mcp_agent = create_microscope_operator_agent(
@@ -73,6 +118,7 @@ def test_adk_agent_instantiation(mock_client):
     )
     assert mcp_agent.name == "microscope_operator"
     assert len(mcp_agent.tools) == 1
+    assert len(mcp_agent.sub_agents) == 2
 
     # Scanner agent
     scanner = create_autonomous_scanner_agent(
@@ -81,6 +127,20 @@ def test_adk_agent_instantiation(mock_client):
         client=mock_client,
     )
     assert scanner.name == "scanner_specialist"
+
+    # Medical assistant agent
+    medical = create_medical_assistant_agent(
+        model="gemini-4-hydrogen",
+        use_mcp=False,
+        client=mock_client,
+    )
+    assert medical.name == "medical_assistant"
+    assert len(medical.tools) > 0
+    assert "classification" in medical.instruction.lower()
+
+    # Role factory
+    role_agent = create_agent_by_role(role="medical_assistant", client=mock_client)
+    assert role_agent.name == "medical_assistant"
 
     # Vertex AI endpoint resolution for Gemini 4 Hydrogen -> global
     from openflexure_agent.config import Settings, resolve_vertex_location

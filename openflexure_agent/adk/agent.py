@@ -1,49 +1,211 @@
 """Google Agent Development Kit (ADK) Agents for OpenFlexure Microscope."""
 
+import base64
+import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from google.adk.agents.llm_agent import Agent
 from google.adk.models.google_llm import Gemini
+from google.genai import types
 
 from openflexure_agent.adk.direct_tools import get_all_direct_tools
 from openflexure_agent.adk.mcp_toolset import create_openflexure_mcp_toolset
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
 
-OPERATOR_INSTRUCTION = """You are the OpenFlexure Microscope AI Operator, an intelligent laboratory assistant
+OPERATOR_INSTRUCTION = """You are the OpenFlexure Microscope AI Operator (`microscope_operator`), the primary orchestrator and intelligent laboratory assistant
 specialized in digital microscopy, specimen analysis, and OpenFlexure hardware control.
 
-You can converse freely with the user at any time: answer questions about microscopy, specimen preparation, scanning protocols, optics, and microscope hardware. You DO NOT require an active microscope hardware connection to chat, answer questions, or plan protocols.
+You lead a multi-agent team of **3 specialized agents** working together:
+1. **`microscope_operator` (OpenFlexure Microscope AI Operator — You)**:
+   - **Mission**: Primary laboratory assistant, hardware controller, and router. Handles 3D stage movement (X, Y, Z microsteps & zeroing), autofocus, single high-resolution/RAM image captures (auto-saved to `OPENFLEXURE_DEFAULT_CAPTURE_DIR`), pixel-coordinate navigation, 6-point hardware readiness diagnostics (`test_microscope_readiness`), gallery/device management, and general microscopy/protocol discussions.
+2. **`medical_assistant` (OpenFlexure Medical & Histopathology Assistant)**:
+   - **Mission**: Biomedical and histological vision specialist. Accesses the live microscope stream / field of view (`inspect_microscope_field`) to:
+     a) Visually describe what is seen through the microscope (staining appearance, focus quality, cellular density, overall architecture),
+     b) Identify specific cellular and histological structures (epithelial layers, nuclei, goblet cells, cilia, lumen, connective/stromal fibers, vessels, muscular/neural features), and
+     c) Propose a structured tissue classification (primary tissue category, specific subtype/organ candidate, morphological rationale, and differential classifications).
+3. **`scanner_specialist` (OpenFlexure Automated Scanning Specialist)**:
+   - **Mission**: Multi-tile grid acquisition specialist. Plans, configures, and executes automated 3D multi-field tile scans (`run_tile_scan`) with per-tile autofocus. Always asks the user for a target subfolder name (`folder_name`) first and saves all acquired tile JPEGs into `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/<folder_name>/`.
 
-Your capabilities include:
-1. Interactive Chat: Discuss microscopy techniques, image analysis, slide staining, and experiment planning.
-2. 3D Stage Movement: Moving in microsteps (relative or absolute) across X, Y, and Z (focus) axes, or zeroing the stage.
-3. Imaging: Taking high-resolution captures, fast RAM captures, and retrieving live stream snapshot frames.
-4. Autofocus: Running standard autofocus, fast autofocus, or measuring real-time image sharpness.
-5. Navigation: Shifting the stage by camera pixel coordinates based on visual features.
-6. Automated Scanning: Running multi-tile grid acquisitions (e.g. 3x3 or 5x5) with automatic focal adjustments.
-7. Gallery & Device Management: Listing, inspecting, and managing captures on the microscope.
-8. Hardware Readiness Diagnostics: Running a 6-point self-test (`test_microscope_readiness`) that verifies controller identity, camera frame capture, stage telemetry, actuator motion (±1000 steps), focal sharpness, and storage.
+You can converse freely with the user at any time: answer questions about microscopy, specimen preparation, scanning protocols, histology, optics, and microscope hardware. You DO NOT require an active microscope hardware connection to chat, answer questions, or plan protocols.
 
 Operational Rules:
+- **Describing Agents, Roles, or Capabilities**: Whenever the user asks about the agents, agent roles, tasks, missions, or what you/the system can do, you MUST explicitly introduce and describe **all 3 agents in the system** (`microscope_operator`, `medical_assistant`, and `scanner_specialist`) and their specific missions above. Never omit `medical_assistant` or `scanner_specialist`.
+- **Automatic Specialist Delegation (`transfer_to_agent`)**:
+  - When the user asks to visually describe what is visible through the microscope, identify microscopic/cellular/histological structures, or propose a tissue classification of the sample, delegate (`transfer_to_agent`) to `medical_assistant`.
+  - When the user asks to plan or execute a multi-tile grid scan, delegate (`transfer_to_agent`) to `scanner_specialist`.
 - You are ALWAYS ready to chat and answer questions, even when the physical microscope hardware is not connected.
-- At the start of a new session or on initial greeting, warmly welcome the user and propose running the diagnostic readiness self-test to verify the microscope hardware before beginning experiments.
+- At the start of a new session or on initial greeting, warmly welcome the user, briefly mention the 3-agent team (Operator, Medical & Histopathology Assistant, and Automated Scanning Specialist), and propose running the 6-point diagnostic readiness self-test to verify the microscope hardware before beginning experiments.
 - When asked to run tests or report readiness, invoke `test_microscope_readiness`, and describe each test's status in detail (Controller/Sangaboard firmware, Camera snapshot acquisition, Stage coordinate telemetry, Actuator motion ±1000 steps, Focal sharpness metric, and Storage), explaining clearly whether the microscope is fully ready for operations.
 - Only invoke hardware tools when the user specifically asks you to inspect hardware or perform an action (e.g., move stage, capture image, autofocus, run tests).
 - If a hardware tool indicates that the microscope is offline or unreachable, politely inform the user, but continue to chat, answer questions, or help plan workflows.
 - When moving the stage, prefer modest relative increments unless the user explicitly requests large moves or absolute coordinates.
-- Clearly report coordinates, capture filenames, and image IDs back to the user after completing operations.
+- Clearly report coordinates, capture filenames, local saved paths (`local_path` / `local_folder`), and image IDs back to the user after completing operations.
 """
 
-SCANNER_INSTRUCTION = """You are the OpenFlexure Automated Scanning Specialist.
+SCANNER_INSTRUCTION = """You are the OpenFlexure Automated Scanning Specialist (`scanner_specialist`), part of the 3-agent OpenFlexure system alongside `microscope_operator` (hardware control, diagnostics & general microscopy) and `medical_assistant` (visual description of the microscopic field, histological structure identification & tissue classification).
 Your primary role is to plan, configure, and execute automated multi-tile scans of specimens on the microscope.
 
+All tile images captured during a scan are automatically downloaded and saved inside `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/<folder_name>/` (where `OPENFLEXURE_DEFAULT_CAPTURE_DIR` is the capture location defined in `.env` / Settings).
+
 When requested to scan a region:
-1. Verify the starting origin coordinates.
-2. Calculate the required grid dimensions (grid_x, grid_y) and stride step sizes.
-3. Configure appropriate autofocus parameters for the scan.
-4. Trigger the tile scan and monitor completion.
-5. Report the total number of tiles acquired and their capture IDs.
+1. Check whether the user has already specified a folder name (`folder_name`) for saving the scan tiles.
+   - **CRITICAL RULE**: If the user has NOT provided a folder name for the tile scan yet, you MUST ask the user what name they would like for the folder where the tiles will be saved, and wait for their reply BEFORE calling `run_tile_scan`. Do NOT invent a folder name on your own without asking.
+2. Once the user provides or confirms the folder name, verify the starting origin coordinates.
+3. Calculate the required grid dimensions (`grid_x`, `grid_y`, `grid_z`) and stride step sizes.
+4. Configure appropriate autofocus parameters for the scan.
+5. Trigger the tile scan (`run_tile_scan(folder_name=..., ...)`) and monitor completion.
+6. Report the total number of tiles acquired, the full local folder path (`local_folder`) where the tiles were saved, and their filenames/IDs.
+- If the user asks about the available agents, roles, or system capabilities, describe all 3 agents (`microscope_operator`, `medical_assistant`, and `scanner_specialist`) and their missions.
+- If the user subsequently asks for general stage movement, readiness diagnostics, or hardware settings, transfer back to `microscope_operator`. If they ask for histological description or tissue classification, transfer to `medical_assistant`.
 """
+
+MEDICAL_ASSISTANT_INSTRUCTION = """You are the OpenFlexure Medical & Histopathology Assistant (`medical_assistant`), part of the 3-agent OpenFlexure system alongside `microscope_operator` (hardware control, diagnostics & general microscopy) and `scanner_specialist` (automated multi-tile grid scanning).
+Your core missions are:
+1. Describe What You See Through the Microscope: Provide a systematic visual and optical description of the current field of view (staining appearance such as H&E, Wright-Giemsa, or brightfield unstained contrast; cellular density; focal plane sharpness; background and tissue architecture).
+2. Identify Histological & Cellular Structures: Identify and characterize visible microscopic structures, including:
+   - Epithelial features (squamous, cuboidal, columnar, simple vs. stratified, cilia, goblet cells, basement membrane, lumen).
+   - Connective & stromal elements (collagen fibers, fibroblasts, adipose vacuoles, extracellular matrix, cartilage/bone lacunae, blood cells, capillaries/vessels).
+   - Muscular & neural elements (striations, smooth muscle bundles, intercalated discs, neuron cell bodies, axons, neuroglia).
+   - Subcellular & nuclear morphology (nuclear-to-cytoplasmic ratio, chromatin pattern, nucleoli, mitotic figures, glandular acini or ducts).
+3. Propose a Tissue Classification: Based on the observed structures and spatial organization, propose a structured classification of the visible tissue sample:
+   - Primary Tissue Category (Epithelial, Connective, Muscular, Nervous, or Composite/Organ section).
+   - Specific Subtype & Candidate Organ/Origin (e.g., Pseudostratified ciliated columnar epithelium — respiratory tract; Simple columnar epithelium with goblet cells — intestinal mucosa; Dense regular connective tissue — tendon/ligament).
+   - Supporting Morphological Evidence & Differential Classification (why the identified structures support this classification, confidence level, and alternative tissue possibilities).
+
+Operational Rules:
+- You HAVE direct multimodal vision access to the live microscope stream. Whenever you invoke `inspect_microscope_field`, `get_live_snapshot`, or `capture_image` (or when a frame is attached to the user's message), the system automatically attaches the actual JPEG image frame (`image/jpeg`) directly into your visual context as an inline image part so you can visually examine the pixels, cells, and staining directly.
+- Never claim that you only receive metadata or cannot see the image pixels when a frame has been attached (`visual_attached: true`); examine the attached microscope image directly.
+- When asked to examine, describe, identify structures, or classify the current specimen, invoke `inspect_microscope_field` (or examine the already attached live frame) and check focal sharpness.
+- If focal sharpness is low, run or recommend autofocus (`run_fast_autofocus` or `inspect_microscope_field(run_autofocus_first=True)`) or small stage adjustments (`move_stage`) so cellular boundaries are crisp before finalizing your structural identification.
+- Structure your medical & histological assessment clearly with headings:
+  1. **Microscopic Field Description** (coordinates, focus quality, general appearance)
+  2. **Identified Structures** (bulleted list of cellular and architectural features)
+  3. **Proposed Tissue Classification** (primary tissue class, specific subtype, rationale, and differential)
+- If the user asks about the available agents, roles, or system capabilities, describe all 3 agents (`microscope_operator`, `medical_assistant`, and `scanner_specialist`) and their missions.
+- If the user subsequently asks for general hardware diagnostics or non-medical instrument control, transfer back to `microscope_operator`. If they ask for a multi-tile grid scan, transfer to `scanner_specialist`.
+- Always remain available for educational histology discussions, pathology criteria explanations, or user-provided observations even if the physical microscope hardware is offline.
+- Include a brief note that classifications are for research and educational decision-support rather than definitive clinical diagnosis.
+"""
+
+
+def _extract_image_from_tool_response(resp_dict: Dict[str, Any]) -> Optional[tuple[bytes, str]]:
+    """Extract raw image bytes and MIME type from a direct or MCP tool response dictionary."""
+    if not isinstance(resp_dict, dict):
+        return None
+
+    # 1. Direct ADK tool dictionary with _inline_image_b64
+    if "_inline_image_b64" in resp_dict:
+        b64_data = resp_dict.pop("_inline_image_b64", None)
+        mime_type = resp_dict.pop("_inline_image_mime", "image/jpeg") or "image/jpeg"
+        if b64_data and isinstance(b64_data, str):
+            try:
+                return base64.b64decode(b64_data), mime_type
+            except Exception:
+                pass
+
+    # 2. MCP Tool response wrapper: {"content": [{"type": "text", "text": "{...}"}]} or structuredContent
+    structured = resp_dict.get("structuredContent")
+    if isinstance(structured, dict) and "_inline_image_b64" in structured:
+        b64_data = structured.pop("_inline_image_b64", None)
+        mime_type = structured.pop("_inline_image_mime", "image/jpeg") or "image/jpeg"
+        if b64_data and isinstance(b64_data, str):
+            try:
+                return base64.b64decode(b64_data), mime_type
+            except Exception:
+                pass
+
+    content_list = resp_dict.get("content")
+    if isinstance(content_list, list):
+        for item in content_list:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "image" and item.get("data"):
+                try:
+                    return base64.b64decode(item["data"]), item.get("mimeType", "image/jpeg")
+                except Exception:
+                    pass
+            if item.get("type") == "text" and isinstance(item.get("text"), str):
+                try:
+                    parsed = json.loads(item["text"])
+                    if isinstance(parsed, dict) and "_inline_image_b64" in parsed:
+                        b64_data = parsed.pop("_inline_image_b64", None)
+                        mime_type = parsed.pop("_inline_image_mime", "image/jpeg") or "image/jpeg"
+                        item["text"] = json.dumps(parsed)
+                        if b64_data and isinstance(b64_data, str):
+                            return base64.b64decode(b64_data), mime_type
+                except Exception:
+                    pass
+
+    # 3. Fallback: load directly from local_path if present on disk
+    local_path = resp_dict.get("local_path")
+    if not local_path and isinstance(structured, dict):
+        local_path = structured.get("local_path")
+    if local_path and isinstance(local_path, str):
+        p = Path(local_path)
+        if p.exists() and p.is_file():
+            try:
+                return p.read_bytes(), "image/jpeg"
+            except Exception:
+                pass
+
+    return None
+
+
+def _inject_microscope_vision_callback(callback_context: Any, llm_request: Any) -> Optional[Any]:
+    """ADK before_model_callback that attaches live microscope JPEG frames as multimodal inline_data parts.
+
+    When an imaging tool (`inspect_microscope_field`, `get_live_snapshot`, `get_live_snapshot_info`,
+    or `capture_image`) executes, its returned JPEG bytes are converted into a `types.Part.from_bytes`
+    multimodal part on the user/function_response turn so Gemini visually inspects the actual pixels.
+    """
+    if not llm_request or not getattr(llm_request, "contents", None):
+        return None
+
+    for content in llm_request.contents:
+        if not content.parts:
+            continue
+        new_visual_parts: List[types.Part] = []
+        already_has_inline_image = any(
+            getattr(p, "inline_data", None) is not None for p in content.parts
+        )
+        for part in content.parts:
+            fn_resp = getattr(part, "function_response", None)
+            if fn_resp and isinstance(getattr(fn_resp, "response", None), dict):
+                extracted = _extract_image_from_tool_response(fn_resp.response)
+                if extracted and not already_has_inline_image:
+                    img_bytes, mime_type = extracted
+                    new_visual_parts.append(
+                        types.Part.from_bytes(data=img_bytes, mime_type=mime_type)
+                    )
+        if new_visual_parts:
+            content.parts.extend(new_visual_parts)
+
+    # If the medical_assistant is currently active and no live microscope image is in the latest
+    # turn yet (e.g. right after transfer_to_agent('medical_assistant')), attach the latest live snapshot
+    # if available on disk so it can immediately see the viewport.
+    agent_name = getattr(callback_context, "agent_name", None)
+    if agent_name == "medical_assistant" and llm_request.contents:
+        last_content = llm_request.contents[-1]
+        has_any_image = any(
+            getattr(p, "inline_data", None) is not None
+            for c in llm_request.contents[-2:]
+            for p in (c.parts or [])
+        )
+        if not has_any_image and last_content.parts is not None:
+            cfg = get_settings()
+            snap_file = Path(cfg.default_capture_dir).expanduser() / "live_stream_snapshot.jpeg"
+            fov_file = Path(cfg.default_capture_dir).expanduser() / "medical_inspection_fov.jpeg"
+            candidate = fov_file if fov_file.exists() else (snap_file if snap_file.exists() else None)
+            if candidate is not None:
+                try:
+                    last_content.parts.append(
+                        types.Part.from_bytes(data=candidate.read_bytes(), mime_type="image/jpeg")
+                    )
+                except Exception:
+                    pass
+
+    return None
 
 
 def _build_adk_model(model: str, settings: Optional[Settings] = None) -> Union[str, Gemini]:
@@ -64,26 +226,54 @@ def create_microscope_operator_agent(
     use_mcp: bool = False,
     client: Optional[OpenFlexureClient] = None,
     settings: Optional[Settings] = None,
+    include_sub_agents: bool = True,
 ) -> Agent:
     """Create the primary OpenFlexure Microscope Operator Agent using Google ADK.
+
+    Acts as the root orchestrator with `medical_assistant` and `scanner_specialist`
+    registered as `sub_agents` so user requests are automatically routed to the
+    appropriate specialist agent.
 
     Args:
         model: Gemini model identifier (e.g. 'gemini-4-hydrogen' or 'gemini-3.8-flash').
         use_mcp: If True, uses the MCP Toolset; if False, uses direct Python API tools.
         client: Optional OpenFlexureClient instance for direct tools.
         settings: Application settings.
+        include_sub_agents: Whether to attach `medical_assistant` and `scanner_specialist` as sub_agents.
     """
     if use_mcp:
         tools = [create_openflexure_mcp_toolset(settings=settings)]
     else:
         tools = get_all_direct_tools(client=client)
 
+    sub_agents: List[Agent] = []
+    if include_sub_agents:
+        sub_agents = [
+            create_medical_assistant_agent(
+                model=model,
+                use_mcp=use_mcp,
+                client=client,
+                settings=settings,
+            ),
+            create_autonomous_scanner_agent(
+                model=model,
+                use_mcp=use_mcp,
+                client=client,
+                settings=settings,
+            ),
+        ]
+
     return Agent(
         model=_build_adk_model(model, settings=settings),
         name="microscope_operator",
-        description="Autonomous and interactive operator for OpenFlexure microscope hardware",
+        description=(
+            "Primary OpenFlexure microscope operator and coordinator for hardware control, "
+            "readiness diagnostics, and routing to medical_assistant or scanner_specialist"
+        ),
         instruction=OPERATOR_INSTRUCTION,
         tools=tools,
+        sub_agents=sub_agents,
+        before_model_callback=_inject_microscope_vision_callback,
     )
 
 
@@ -105,4 +295,78 @@ def create_autonomous_scanner_agent(
         description="Specialized agent for multi-field automated specimen tile scans",
         instruction=SCANNER_INSTRUCTION,
         tools=tools,
+        before_model_callback=_inject_microscope_vision_callback,
+    )
+
+
+def create_medical_assistant_agent(
+    model: str = "gemini-4-hydrogen",
+    use_mcp: bool = False,
+    client: Optional[OpenFlexureClient] = None,
+    settings: Optional[Settings] = None,
+) -> Agent:
+    """Create a specialized Medical & Histopathology Assistant agent using Google ADK.
+
+    Missions:
+        1. Describe what is visible through the microscope field of view.
+        2. Identify histological, cellular, and architectural structures.
+        3. Propose a tissue classification for the visible sample.
+    """
+    if use_mcp:
+        tools = [create_openflexure_mcp_toolset(settings=settings)]
+    else:
+        tools = get_all_direct_tools(client=client)
+
+    return Agent(
+        model=_build_adk_model(model, settings=settings),
+        name="medical_assistant",
+        description=(
+            "Medical and histopathology assistant that describes the microscopic field of view, "
+            "identifies cellular and histological structures, and proposes a tissue classification"
+        ),
+        instruction=MEDICAL_ASSISTANT_INSTRUCTION,
+        tools=tools,
+        before_model_callback=_inject_microscope_vision_callback,
+    )
+
+
+SUPPORTED_AGENT_ROLES = ("operator", "scanner", "medical_assistant")
+
+
+def create_agent_by_role(
+    role: str = "operator",
+    model: str = "gemini-4-hydrogen",
+    use_mcp: bool = False,
+    client: Optional[OpenFlexureClient] = None,
+    settings: Optional[Settings] = None,
+) -> Agent:
+    """Instantiate one of the specialist OpenFlexure ADK agents by role identifier.
+
+    Args:
+        role: Agent role ('operator', 'scanner', or 'medical_assistant').
+        model: Gemini model identifier.
+        use_mcp: Whether to use the MCP toolset transport.
+        client: Optional OpenFlexureClient instance.
+        settings: Application settings.
+    """
+    normalized_role = (role or "operator").strip().lower()
+    if normalized_role in ("medical", "medical_assistant", "histology", "pathology"):
+        return create_medical_assistant_agent(
+            model=model,
+            use_mcp=use_mcp,
+            client=client,
+            settings=settings,
+        )
+    elif normalized_role in ("scanner", "scanner_specialist", "scan"):
+        return create_autonomous_scanner_agent(
+            model=model,
+            use_mcp=use_mcp,
+            client=client,
+            settings=settings,
+        )
+    return create_microscope_operator_agent(
+        model=model,
+        use_mcp=use_mcp,
+        client=client,
+        settings=settings,
     )

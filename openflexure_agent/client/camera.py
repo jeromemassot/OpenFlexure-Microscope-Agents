@@ -81,8 +81,36 @@ class CameraClient:
         return action
 
     async def get_snapshot(self) -> bytes:
-        """Acquire a live JPEG image snapshot from the camera stream."""
-        return await self._client.get_raw("/api/v2/streams/snapshot")
+        """Acquire a live JPEG image snapshot from the camera stream (with MJPEG stream fallback)."""
+        try:
+            data = await self._client.get_raw("/api/v2/streams/snapshot")
+            if data:
+                return data
+        except Exception:
+            pass
+        return await self.get_mjpeg_frame()
+
+    async def get_mjpeg_frame(self, max_bytes: int = 2_000_000) -> bytes:
+        """Extract a single live JPEG frame directly from the multipart/x-mixed-replace MJPEG stream (/api/v2/streams/mjpeg)."""
+        from openflexure_agent.client.api_client import OpenFlexureAPIError
+
+        buf = bytearray()
+        try:
+            async with self._client.http.stream("GET", "/api/v2/streams/mjpeg") as resp:
+                resp.raise_for_status()
+                async for chunk in resp.aiter_bytes(chunk_size=16384):
+                    buf.extend(chunk)
+                    soi = buf.find(b"\xff\xd8")
+                    if soi != -1:
+                        eoi = buf.find(b"\xff\xd9", soi + 2)
+                        if eoi != -1:
+                            return bytes(buf[soi : eoi + 2])
+                    if len(buf) >= max_bytes:
+                        break
+        except Exception as e:
+            raise OpenFlexureAPIError(f"Failed to read live MJPEG stream frame: {e}") from e
+
+        raise OpenFlexureAPIError("No complete JPEG frame found in MJPEG stream.")
 
     async def preview_start(self, window: Optional[List[int]] = None) -> ActionStatus:
         """Start the onboard GPU hardware preview (e.g. HDMI display)."""

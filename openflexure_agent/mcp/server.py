@@ -1,7 +1,9 @@
 """Model Context Protocol (MCP) Server for OpenFlexure Microscope."""
 
 import asyncio
+import base64
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -12,6 +14,22 @@ except ImportError:
 
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.client.models import CaptureResize
+from openflexure_agent.config import get_settings
+
+
+def _get_base_capture_dir(api_client: OpenFlexureClient) -> Path:
+    """Resolve the configured base capture directory from settings (.env)."""
+    cfg = get_settings()
+    base_str = cfg.default_capture_dir or api_client.settings.default_capture_dir or "captures"
+    save_dir = Path(base_str).expanduser()
+    save_dir.mkdir(parents=True, exist_ok=True)
+    return save_dir
+
+
+def _sanitize_folder_name(folder_name: str) -> str:
+    """Sanitize a user-provided folder name into a safe relative subfolder name."""
+    cleaned = re.sub(r'[<>:"/\\|?*]+', "_", folder_name.strip()).strip(". ")
+    return cleaned or "tile_scan"
 
 
 def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
@@ -81,21 +99,21 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             wait=True,
         )
         local_path = None
+        img_bytes = None
         if action.output and isinstance(action.output, dict):
             cid = action.output.get("id")
             cname = action.output.get("name") or (f"{filename}.jpeg" if filename and not filename.endswith(".jpeg") else "capture.jpeg")
             if cid:
                 try:
                     img_bytes = await api_client.captures.download(cid, cname)
-                    save_dir = Path(api_client.settings.default_capture_dir).expanduser()
-                    save_dir.mkdir(parents=True, exist_ok=True)
+                    save_dir = _get_base_capture_dir(api_client)
                     dest_file = save_dir / cname
                     dest_file.write_bytes(img_bytes)
                     local_path = str(dest_file.resolve())
                 except Exception:
                     pass
 
-        res = {
+        res: Dict[str, Any] = {
             "status": "completed",
             "action_id": action.id,
             "output": action.output,
@@ -103,6 +121,10 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         if local_path:
             res["local_path"] = local_path
             res["saved_locally"] = True
+        if img_bytes:
+            res["_inline_image_b64"] = base64.b64encode(img_bytes).decode("ascii")
+            res["_inline_image_mime"] = "image/jpeg"
+            res["visual_attached"] = True
         return res
 
     @server.tool()
@@ -113,12 +135,19 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
 
     @server.tool()
     async def get_live_snapshot_info() -> Dict[str, Any]:
-        """Fetch a live snapshot frame from the camera stream and return image metadata and size."""
+        """Fetch a live snapshot frame from the camera stream and return image metadata, size, and visual frame."""
         img_bytes = await api_client.camera.get_snapshot()
+        save_dir = _get_base_capture_dir(api_client)
+        dest_file = save_dir / "live_stream_snapshot.jpeg"
+        dest_file.write_bytes(img_bytes)
         return {
             "format": "jpeg",
             "size_bytes": len(img_bytes),
             "status": "acquired",
+            "local_path": str(dest_file.resolve()),
+            "visual_attached": True,
+            "_inline_image_b64": base64.b64encode(img_bytes).decode("ascii"),
+            "_inline_image_mime": "image/jpeg",
         }
 
     @server.tool()
@@ -204,6 +233,7 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
 
     @server.tool()
     async def run_tile_scan(
+        folder_name: str,
         grid_x: int = 3,
         grid_y: int = 3,
         grid_z: int = 1,
@@ -214,9 +244,12 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         fast_autofocus: bool = True,
         filename: str = "scan",
     ) -> Dict[str, Any]:
-        """Run an automated multi-tile grid scan across the specimen, taking captures at each coordinate.
+        """Run an automated multi-tile grid scan across the specimen and save all captured tile images locally into `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/<folder_name>/`.
+
+        IMPORTANT: Before calling this tool, always ask the user for the `folder_name` where the tiles should be saved if they have not provided one yet.
 
         Args:
+            folder_name: Name of the subfolder (inside the configured default capture directory) where all tile images from this scan will be saved.
             grid_x: Number of fields along X axis.
             grid_y: Number of fields along Y axis.
             grid_z: Number of Z focal slices per tile.
@@ -225,8 +258,20 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             stride_z: Motor microstep distance between Z slices.
             autofocus_dz: Autofocus search range at each tile (set 0 to disable).
             fast_autofocus: Whether to use fast autofocus at each tile.
-            filename: Base filename for generated tiles.
+            filename: Base filename prefix for generated tiles.
         """
+        safe_folder = _sanitize_folder_name(folder_name)
+        base_dir = _get_base_capture_dir(api_client)
+        scan_dir = base_dir / safe_folder
+        scan_dir.mkdir(parents=True, exist_ok=True)
+
+        existing_ids = set()
+        try:
+            before_caps = await api_client.captures.list()
+            existing_ids = {c.id for c in before_caps}
+        except Exception:
+            pass
+
         action = await api_client.scan.tile(
             grid=[grid_x, grid_y, grid_z],
             stride_size=[stride_x, stride_y, stride_z],
@@ -235,10 +280,43 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             filename=filename,
             wait=True,
         )
+
+        capture_ids: List[str] = []
+        if isinstance(action.output, dict) and isinstance(action.output.get("captures"), list):
+            capture_ids = [str(cid) for cid in action.output["captures"]]
+
+        all_caps_map = {}
+        try:
+            after_caps = await api_client.captures.list()
+            all_caps_map = {c.id: c for c in after_caps}
+            if not capture_ids:
+                capture_ids = [c.id for c in after_caps if c.id not in existing_ids]
+        except Exception:
+            pass
+
+        saved_files: List[str] = []
+        for idx, cid in enumerate(capture_ids):
+            cap_meta = all_caps_map.get(cid)
+            cname = (cap_meta.name if cap_meta and cap_meta.name else None) or f"{filename}_tile_{idx}.jpeg"
+            if not cname.endswith(".jpeg") and not cname.endswith(".jpg"):
+                cname = f"{cname}.jpeg"
+            try:
+                img_bytes = await api_client.captures.download(cid, cname)
+                dest_file = scan_dir / cname
+                dest_file.write_bytes(img_bytes)
+                saved_files.append(str(dest_file.resolve()))
+            except Exception:
+                pass
+
         return {
             "status": "completed",
             "action_id": action.id,
             "output": action.output,
+            "folder_name": safe_folder,
+            "local_folder": str(scan_dir.resolve()),
+            "saved_tiles_count": len(saved_files),
+            "saved_files": saved_files,
+            "saved_locally": len(saved_files) > 0,
         }
 
     # =========================================================================
@@ -293,6 +371,65 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         from openflexure_agent.client.readiness import run_microscope_readiness_check
         return await run_microscope_readiness_check(api_client)
 
+    @server.tool()
+    async def inspect_microscope_field(
+        capture_id: Optional[str] = None,
+        run_autofocus_first: bool = False,
+    ) -> Dict[str, Any]:
+        """Acquire or load the current microscope field of view with stage coordinates and focal sharpness for histological structure identification and tissue classification.
+
+        Args:
+            capture_id: Optional existing capture UUID to inspect. If omitted, acquires the current live camera snapshot frame.
+            run_autofocus_first: If True, runs fast autofocus before acquiring the image.
+        """
+        if run_autofocus_first:
+            await api_client.autofocus.fast_autofocus(dz=50, wait=True)
+
+        pos = await api_client.stage.get_position()
+        try:
+            sharp_data = await api_client.autofocus.measure_sharpness()
+            sharpness = sharp_data.get("sharpness")
+        except Exception:
+            sharpness = None
+
+        source = "live_snapshot"
+        capture_meta: Optional[Dict[str, Any]] = None
+        if capture_id:
+            cap = await api_client.captures.get(capture_id)
+            capture_meta = cap.model_dump()
+            fname = cap.name or f"{capture_id}.jpeg"
+            img_bytes = await api_client.captures.download(capture_id, fname)
+            source = f"capture:{capture_id}"
+        else:
+            img_bytes = await api_client.camera.get_snapshot()
+
+        save_dir = _get_base_capture_dir(api_client)
+        dest_name = (capture_meta.get("name") if capture_meta else None) or "medical_inspection_fov.jpeg"
+        if not dest_name.endswith(".jpeg") and not dest_name.endswith(".jpg"):
+            dest_name = f"{dest_name}.jpeg"
+        dest_file = save_dir / dest_name
+        dest_file.write_bytes(img_bytes)
+
+        return {
+            "status": "completed",
+            "source": source,
+            "format": "jpeg",
+            "size_bytes": len(img_bytes),
+            "local_path": str(dest_file.resolve()),
+            "position": {"x": pos.x, "y": pos.y, "z": pos.z},
+            "sharpness": sharpness,
+            "capture_metadata": capture_meta,
+            "focus_quality": (
+                "optimal" if (sharpness is not None and sharpness >= 75.0)
+                else "moderate" if (sharpness is not None and sharpness >= 40.0)
+                else "suboptimal_or_unknown"
+            ),
+            "visual_attached": True,
+            "message": "The live microscope frame has been attached as a visual image in this turn for direct pixel inspection.",
+            "_inline_image_b64": base64.b64encode(img_bytes).decode("ascii"),
+            "_inline_image_mime": "image/jpeg",
+        }
+
     # =========================================================================
     # Resources
     # =========================================================================
@@ -332,13 +469,31 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         )
 
     @server.prompt("grid_scan_area")
-    def prompt_grid_scan_area(rows: int = 3, cols: int = 3, sample_name: str = "specimen") -> str:
+    def prompt_grid_scan_area(rows: int = 3, cols: int = 3, sample_name: str = "specimen", folder_name: str = "") -> str:
         """Instruction prompt for performing a systematic grid scan."""
+        folder_instruction = (
+            f"Use folder_name='{folder_name}'."
+            if folder_name
+            else "First ask the user for the name of the folder where the scan tiles should be saved (inside the configured default capture directory) before invoking `run_tile_scan`."
+        )
         return (
             f"You are performing an automated {rows}x{cols} tile scan of '{sample_name}'.\n"
-            f"1. Check that the stage is at the starting top-left origin (or zero if necessary).\n"
-            f"2. Run `run_tile_scan` with grid_x={cols}, grid_y={rows}, fast_autofocus=True, and filename='{sample_name}_scan'.\n"
-            f"3. After scan completion, list the generated captures and confirm all tiles were recorded."
+            f"1. {folder_instruction}\n"
+            f"2. Check that the stage is at the starting top-left origin (or zero if necessary).\n"
+            f"3. Run `run_tile_scan` with folder_name=<chosen_folder>, grid_x={cols}, grid_y={rows}, fast_autofocus=True, and filename='{sample_name}_scan'.\n"
+            f"4. After scan completion, report the local folder path and all downloaded tile files to the user."
+        )
+
+    @server.prompt("classify_sample_tissue")
+    def prompt_classify_sample_tissue(stain_type: str = "H&E", clinical_context: str = "general histology") -> str:
+        """Instruction prompt for medical assistant morphological description, structure identification, and tissue classification."""
+        return (
+            f"You are acting as the OpenFlexure Medical & Histopathology Assistant examining a microscope specimen "
+            f"(Stain: {stain_type}, Context: {clinical_context}).\n"
+            f"1. Acquire and inspect the current field of view using `inspect_microscope_field` (set `run_autofocus_first=True` if focal sharpness is low).\n"
+            f"2. Describe what is visible through the microscope (optical quality, staining characteristics, overall architecture).\n"
+            f"3. Identify specific cellular and histological structures (e.g., epithelial layers, nuclei, lumen, glands, stroma, extracellular matrix, vessels, or specialized cells).\n"
+            f"4. Propose a primary tissue classification (epithelial, connective, muscular, or nervous tissue, plus organ/subtype candidate) with supporting morphological rationale and differential classifications."
         )
 
     return server

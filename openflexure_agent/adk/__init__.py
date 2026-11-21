@@ -3,14 +3,20 @@
 from openflexure_agent.adk.direct_tools import OpenFlexureDirectTools, get_all_direct_tools
 from openflexure_agent.adk.mcp_toolset import create_openflexure_mcp_toolset
 from openflexure_agent.adk.agent import (
-    create_microscope_operator_agent,
+    SUPPORTED_AGENT_ROLES,
+    create_agent_by_role,
     create_autonomous_scanner_agent,
+    create_medical_assistant_agent,
+    create_microscope_operator_agent,
 )
 
 __all__ = [
     "OpenFlexureDirectTools",
     "get_all_direct_tools",
     "create_openflexure_mcp_toolset",
+    "SUPPORTED_AGENT_ROLES",
+    "create_agent_by_role",
     "create_microscope_operator_agent",
     "create_autonomous_scanner_agent",
+    "create_medical_assistant_agent",
 ]

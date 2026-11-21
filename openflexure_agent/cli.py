@@ -59,6 +59,12 @@ def run_agent():
     parser = argparse.ArgumentParser(description="Run Google ADK OpenFlexure Agent")
     parser.add_argument("--mcp", action="store_true", help="Use MCP toolset instead of direct function tools")
     parser.add_argument("--model", default="gemini-4-hydrogen", help="Gemini model name")
+    parser.add_argument(
+        "--role",
+        default="operator",
+        choices=["operator", "scanner", "medical_assistant"],
+        help="Specialist agent role (default: operator)",
+    )
     parser.add_argument("--base-url", default=None, help="Microscope base URL")
     parser.add_argument("prompt", nargs="*", help="Optional initial instruction prompt")
     args = parser.parse_args()
@@ -70,18 +76,19 @@ def run_agent():
     if not settings.google_api_key and not os.environ.get("GOOGLE_API_KEY"):
         print("WARNING: GOOGLE_API_KEY environment variable is not set. ADK requires Gemini credentials.", file=sys.stderr)
 
-    from openflexure_agent.adk.agent import create_microscope_operator_agent
+    from openflexure_agent.adk.agent import create_agent_by_role
     from openflexure_agent.client.api_client import OpenFlexureClient
 
     client = OpenFlexureClient(settings=settings)
-    agent = create_microscope_operator_agent(
+    agent = create_agent_by_role(
+        role=args.role,
         model=args.model,
         use_mcp=args.mcp,
         client=client,
         settings=settings,
     )
 
-    print(f"Loaded Google ADK Agent: {agent.name} (Model: {args.model}, MCP: {args.mcp})")
+    print(f"Loaded Google ADK Agent: {agent.name} (Role: {args.role}, Model: {args.model}, MCP: {args.mcp})")
     print("Microscope Target URL:", client.base_url)
     print("Ready to receive instructions. Type 'exit' or 'quit' to end.\n")
 

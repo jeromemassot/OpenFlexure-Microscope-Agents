@@ -28,6 +28,7 @@ async def test_mcp_tools_listing(mcp_server_instance):
     assert "run_tile_scan" in tool_names
     assert "list_captures" in tool_names
     assert "get_microscope_state" in tool_names
+    assert "inspect_microscope_field" in tool_names
 
 
 @pytest.mark.asyncio
@@ -75,3 +76,4 @@ async def test_mcp_resources_and_prompts(mcp_server_instance):
     prompt_names = [p.name for p in prompts]
     assert "find_and_capture_sample" in prompt_names
     assert "grid_scan_area" in prompt_names
+    assert "classify_sample_tissue" in prompt_names

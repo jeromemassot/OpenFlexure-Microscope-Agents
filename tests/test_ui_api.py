@@ -163,12 +163,13 @@ async def test_agent_chat_endpoint(ui_client):
     chat_resp_38 = await ui_client.post(
         "/api/agent/chat",
         json={
-            "message": "Plan a scan",
+            "message": "Inspect the field and classify the tissue",
             "model": "gemini-3.8-flash",
         },
     )
     assert chat_resp_38.status_code == 200
     assert chat_resp_38.json()["model_used"] == "gemini-3.8-flash"
+    assert "agent_author" in chat_resp_38.json()
 
 
 @pytest.mark.asyncio

@@ -16,7 +16,7 @@ from openflexure_agent.config import Settings, get_settings, normalize_gemini_mo
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.mcp.server import create_mcp_server
 from openflexure_agent.ui.mcp_manager import get_mcp_manager
-from openflexure_agent.adk.agent import create_microscope_operator_agent
+from openflexure_agent.adk.agent import create_agent_by_role, create_microscope_operator_agent
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -521,7 +521,7 @@ async def run_self_test():
 
 @app.post("/api/agent/chat")
 async def chat_with_agent(req: AgentChatRequest):
-    """Execute an agent turn with the selected Gemini model."""
+    """Execute an agent turn with the selected Gemini model, automatically routing to specialist sub-agents."""
     settings = get_settings()
     model_name = normalize_gemini_model(req.model or settings.default_gemini_model)
 
@@ -542,18 +542,20 @@ async def chat_with_agent(req: AgentChatRequest):
             ),
             "tool_calls": [],
             "model_used": model_name,
+            "agent_author": "microscope_operator",
         }
 
     session_id = req.session_id or "default_session"
     runner_key = f"{model_name}_{'mcp' if req.use_mcp else 'direct'}"
 
     try:
-        # Get or create runner
+        # Get or create root orchestrator runner (with medical_assistant and scanner_specialist sub_agents)
         if runner_key not in _cached_runners:
             agent = create_microscope_operator_agent(
                 model=model_name,
                 use_mcp=req.use_mcp,
                 settings=settings,
+                include_sub_agents=True,
             )
             _cached_runners[runner_key] = Runner(
                 agent=agent,
@@ -580,12 +582,29 @@ async def chat_with_agent(req: AgentChatRequest):
 
         full_response = []
         tool_calls = []
+        active_author = "microscope_operator"
+
+        def _sanitize_tool_payload(payload: Any) -> Any:
+            if not isinstance(payload, dict):
+                return payload
+            cleaned = {}
+            for k, v in payload.items():
+                if k == "_inline_image_b64":
+                    continue
+                if isinstance(v, dict):
+                    cleaned[k] = _sanitize_tool_payload(v)
+                else:
+                    cleaned[k] = v
+            return cleaned
 
         async for event in runner.run_async(
             user_id="user",
             session_id=session_id,
             new_message=content,
         ):
+            if getattr(event, "author", None) and event.author != "user":
+                active_author = event.author
+
             if event.content and event.content.parts:
                 for part in event.content.parts:
                     if hasattr(part, "text") and part.text:
@@ -594,13 +613,13 @@ async def chat_with_agent(req: AgentChatRequest):
                         tool_calls.append({
                             "type": "call",
                             "name": getattr(part.function_call, "name", "tool"),
-                            "args": getattr(part.function_call, "args", {}),
+                            "args": _sanitize_tool_payload(getattr(part.function_call, "args", {})),
                         })
                     if hasattr(part, "function_response") and part.function_response:
                         tool_calls.append({
                             "type": "response",
                             "name": getattr(part.function_response, "name", "tool"),
-                            "response": getattr(part.function_response, "response", {}),
+                            "response": _sanitize_tool_payload(getattr(part.function_response, "response", {})),
                         })
 
             if event.error_message:
@@ -611,6 +630,7 @@ async def chat_with_agent(req: AgentChatRequest):
             "response": response_text,
             "tool_calls": tool_calls,
             "model_used": model_name,
+            "agent_author": active_author,
         }
 
     except Exception as e:
@@ -632,6 +652,7 @@ async def chat_with_agent(req: AgentChatRequest):
             "response": f"❌ **{title}**:\n\n```\n{err_str}\n```\n\n{hint}",
             "tool_calls": [],
             "model_used": model_name,
+            "agent_author": "microscope_operator",
         }
 
 
