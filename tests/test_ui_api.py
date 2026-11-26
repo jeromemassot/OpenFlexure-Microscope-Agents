@@ -48,6 +48,8 @@ async def test_env_endpoints(ui_client, tmp_path, monkeypatch):
     assert "google_genai_use_vertexai" in data
     assert "default_gemini_model" in data
     assert "default_capture_dir" in data
+    assert "save_on_microscope" in data
+    assert data["save_on_microscope"] is False
 
     custom_dir = str(tmp_path / "custom_captures")
 
@@ -103,6 +105,9 @@ async def test_microscope_capture_action_saves_file(ui_client, tmp_path):
     res_data = cap_resp.json()
     assert res_data["status"] == "success"
     assert res_data.get("saved_locally") is True
+    assert res_data.get("saved_on_microscope") is False
+    assert "path" not in res_data["output"]
+    assert "links" not in res_data["output"]
 
     # Check file exists and has content
     expected_file = custom_dir / "test_specimen_01.jpeg"

@@ -46,37 +46,41 @@ async def test_direct_tools_execution(mock_client):
     assert af_res["status"] == "success"
     assert af_res["final_position"]["z"] == 1500
 
-    # Capture
+    # Capture (by default OPENFLEXURE_SAVE_ON_MICROSCOPE=false, so capture is taken in RAM, saved locally only, with no microscope output/path)
     cap_res = await tools.capture_image(filename="adk_capture")
     assert cap_res["status"] == "success"
     assert cap_res.get("saved_locally") is True
+    assert "output" not in cap_res
+    assert "path" not in cap_res
     assert "local_path" in cap_res
     assert Path(cap_res["local_path"]).exists()
 
-    # List captures
+    # List captures (must be empty because nothing was saved on microscope)
     captures = await tools.list_captures()
-    assert len(captures) > 0
+    assert len(captures) == 0
 
-    # Tile scan saves tiles in subfolder under default_capture_dir
+    # Tile scan saves tiles in subfolder under default_capture_dir and removes them from microscope when save_on_microscope=False
     scan_res = await tools.run_tile_scan(folder_name="sample_batch_01", grid_x=2, grid_y=2, filename="batch_scan")
     assert scan_res["status"] == "success"
     assert scan_res["folder_name"] == "sample_batch_01"
     assert scan_res["saved_locally"] is True
+    assert "output" not in scan_res
     assert scan_res["saved_tiles_count"] == 4
     assert Path(scan_res["local_folder"]).exists()
     for saved_tile in scan_res["saved_files"]:
         assert Path(saved_tile).exists()
         assert Path(saved_tile).parent == Path(scan_res["local_folder"])
+    assert len(await tools.list_captures()) == 0
 
     # Medical inspection field tool
     fov_res = await tools.inspect_microscope_field(run_autofocus_first=True)
     assert fov_res["status"] == "success"
     assert fov_res["focus_quality"] == "optimal"
     assert fov_res.get("visual_attached") is True
-    assert "_inline_image_b64" in fov_res
+    assert "_inline_image_b64" not in fov_res
     assert Path(fov_res["local_path"]).exists()
 
-    # Test vision callback injects inline_data part from function_response
+    # Test vision callback injects inline_data part by loading directly from local_path on disk
     from google.genai import types
     from openflexure_agent.adk.agent import _inject_microscope_vision_callback
 
@@ -93,7 +97,6 @@ async def test_direct_tools_execution(mock_client):
     assert len(req.contents[0].parts) == 2
     assert req.contents[0].parts[1].inline_data is not None
     assert req.contents[0].parts[1].inline_data.mime_type == "image/jpeg"
-    assert "_inline_image_b64" not in req.contents[0].parts[0].function_response.response
 
 
 def test_adk_agent_instantiation(mock_client):

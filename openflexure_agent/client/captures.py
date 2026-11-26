@@ -1,6 +1,7 @@
 """Captures client for managing microscope image gallery, downloads, and metadata."""
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from urllib.parse import urlparse
 from openflexure_agent.client.models import CaptureMetadata
 
 if TYPE_CHECKING:
@@ -25,11 +26,31 @@ class CapturesClient:
 
     async def delete(self, capture_id: str) -> Dict[str, Any]:
         """Delete an image capture from microscope storage."""
-        return await self._client.delete(f"/api/v2/captures/{capture_id}")
+        try:
+            return await self._client.delete(f"/api/v2/captures/{capture_id}")
+        except Exception:
+            return await self._client.delete(f"/api/v2/captures/{capture_id}/")
 
-    async def download(self, capture_id: str, filename: str) -> bytes:
+    async def download(
+        self,
+        capture_id: str,
+        filename: str,
+        download_url: Optional[str] = None,
+    ) -> bytes:
         """Download raw image file bytes for a specific capture."""
-        return await self._client.get_raw(f"/api/v2/captures/{capture_id}/download/{filename}")
+        if download_url and isinstance(download_url, str):
+            parsed = urlparse(download_url)
+            target_path = parsed.path if parsed.scheme else download_url
+            try:
+                return await self._client.get_raw(target_path)
+            except Exception:
+                pass
+
+        try:
+            return await self._client.get_raw(f"/api/v2/captures/{capture_id}/download/{filename}")
+        except Exception:
+            alt_name = filename if filename.endswith(".jpeg") else f"{filename}.jpeg"
+            return await self._client.get_raw(f"/api/v2/captures/{capture_id}/download/{alt_name}")
 
     async def get_annotations(self, capture_id: str) -> Dict[str, Any]:
         """Get annotations associated with an image capture."""

@@ -1,7 +1,6 @@
 """Model Context Protocol (MCP) Server for OpenFlexure Microscope."""
 
 import asyncio
-import base64
 import json
 import re
 from pathlib import Path
@@ -24,6 +23,12 @@ def _get_base_capture_dir(api_client: OpenFlexureClient) -> Path:
     save_dir = Path(base_str).expanduser()
     save_dir.mkdir(parents=True, exist_ok=True)
     return save_dir
+
+
+def _should_save_on_microscope() -> bool:
+    """Return True if captures should also be retained on the microscope hardware storage."""
+    cfg = get_settings()
+    return bool(cfg.save_on_microscope)
 
 
 def _sanitize_folder_name(folder_name: str) -> str:
@@ -83,7 +88,7 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         annotations: Optional[Dict[str, Any]] = None,
         bayer: bool = False,
     ) -> Dict[str, Any]:
-        """Take a high-resolution image capture, save it to microscope storage, and download it locally.
+        """Take a high-resolution image capture and save it to the configured local capture folder (and on the microscope only if enabled in Settings).
 
         Args:
             filename: Target basename for the file (without extension).
@@ -91,23 +96,60 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             annotations: Key-value metadata dictionary to attach to the capture.
             bayer: Whether to include raw sensor bayer data.
         """
+        import time as _time
+
+        keep_on_microscope = _should_save_on_microscope()
+        effective_tags = tags or ["agent-capture"]
+        base_name = (filename or f"capture_{int(_time.time())}").strip()
+        cname = base_name if base_name.lower().endswith((".jpeg", ".jpg")) else f"{base_name}.jpeg"
+
+        if not keep_on_microscope:
+            img_bytes = await api_client.camera.capture_to_memory(
+                bayer=bayer,
+                use_video_port=False,
+            )
+            save_dir = _get_base_capture_dir(api_client)
+            dest_file = save_dir / cname
+            dest_file.write_bytes(img_bytes)
+            local_path = str(dest_file.resolve())
+            return {
+                "status": "completed",
+                "filename": cname,
+                "format": "jpeg",
+                "size_bytes": len(img_bytes),
+                "tags": effective_tags,
+                "annotations": annotations or {},
+                "local_path": local_path,
+                "saved_locally": True,
+                "visual_attached": True,
+            }
+
+        stem = base_name[:-5] if base_name.lower().endswith(".jpeg") else (base_name[:-4] if base_name.lower().endswith(".jpg") else base_name)
         action = await api_client.camera.capture(
-            filename=filename,
-            tags=tags or ["agent-capture"],
+            filename=stem,
+            tags=effective_tags,
             annotations=annotations or {},
             bayer=bayer,
+            temporary=False,
             wait=True,
         )
         local_path = None
-        img_bytes = None
-        if action.output and isinstance(action.output, dict):
-            cid = action.output.get("id")
-            cname = action.output.get("name") or (f"{filename}.jpeg" if filename and not filename.endswith(".jpeg") else "capture.jpeg")
+        output_meta = dict(action.output) if isinstance(action.output, dict) else action.output
+        if isinstance(output_meta, dict):
+            cid = output_meta.get("id")
+            out_name = output_meta.get("name") or cname
+            if not out_name.lower().endswith((".jpeg", ".jpg")):
+                out_name = f"{out_name}.jpeg"
+            dl_link = None
+            links = output_meta.get("links")
+            if isinstance(links, dict):
+                dl_entry = links.get("download")
+                dl_link = dl_entry.get("href") if isinstance(dl_entry, dict) else dl_entry
             if cid:
                 try:
-                    img_bytes = await api_client.captures.download(cid, cname)
+                    img_bytes = await api_client.captures.download(cid, out_name, download_url=dl_link)
                     save_dir = _get_base_capture_dir(api_client)
-                    dest_file = save_dir / cname
+                    dest_file = save_dir / out_name
                     dest_file.write_bytes(img_bytes)
                     local_path = str(dest_file.resolve())
                 except Exception:
@@ -116,14 +158,12 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         res: Dict[str, Any] = {
             "status": "completed",
             "action_id": action.id,
-            "output": action.output,
+            "output": output_meta,
+            "saved_on_microscope": True,
         }
         if local_path:
             res["local_path"] = local_path
             res["saved_locally"] = True
-        if img_bytes:
-            res["_inline_image_b64"] = base64.b64encode(img_bytes).decode("ascii")
-            res["_inline_image_mime"] = "image/jpeg"
             res["visual_attached"] = True
         return res
 
@@ -146,8 +186,6 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             "status": "acquired",
             "local_path": str(dest_file.resolve()),
             "visual_attached": True,
-            "_inline_image_b64": base64.b64encode(img_bytes).decode("ascii"),
-            "_inline_image_mime": "image/jpeg",
         }
 
     @server.tool()
@@ -272,12 +310,14 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         except Exception:
             pass
 
+        keep_on_microscope = _should_save_on_microscope()
         action = await api_client.scan.tile(
             grid=[grid_x, grid_y, grid_z],
             stride_size=[stride_x, stride_y, stride_z],
             autofocus_dz=autofocus_dz,
             fast_autofocus=fast_autofocus,
             filename=filename,
+            temporary=not keep_on_microscope,
             wait=True,
         )
 
@@ -298,15 +338,45 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         for idx, cid in enumerate(capture_ids):
             cap_meta = all_caps_map.get(cid)
             cname = (cap_meta.name if cap_meta and cap_meta.name else None) or f"{filename}_tile_{idx}.jpeg"
-            if not cname.endswith(".jpeg") and not cname.endswith(".jpg"):
+            if not cname.lower().endswith((".jpeg", ".jpg")):
                 cname = f"{cname}.jpeg"
+            dl_link = None
+            if cap_meta and isinstance(cap_meta.links, dict):
+                dl_entry = cap_meta.links.get("download")
+                dl_link = dl_entry.get("href") if isinstance(dl_entry, dict) else dl_entry
             try:
-                img_bytes = await api_client.captures.download(cid, cname)
+                img_bytes = await api_client.captures.download(cid, cname, download_url=dl_link)
                 dest_file = scan_dir / cname
                 dest_file.write_bytes(img_bytes)
                 saved_files.append(str(dest_file.resolve()))
             except Exception:
                 pass
+            if not keep_on_microscope:
+                try:
+                    await api_client.captures.delete(cid)
+                except Exception:
+                    pass
+
+        if not keep_on_microscope:
+            try:
+                for c in await api_client.captures.list():
+                    if c.id not in existing_ids:
+                        try:
+                            await api_client.captures.delete(c.id)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+            return {
+                "status": "completed",
+                "total_tiles": grid_x * grid_y * grid_z,
+                "folder_name": safe_folder,
+                "local_folder": str(scan_dir.resolve()),
+                "saved_tiles_count": len(saved_files),
+                "saved_files": saved_files,
+                "saved_locally": len(saved_files) > 0,
+            }
 
         return {
             "status": "completed",
@@ -317,6 +387,7 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             "saved_tiles_count": len(saved_files),
             "saved_files": saved_files,
             "saved_locally": len(saved_files) > 0,
+            "saved_on_microscope": True,
         }
 
     # =========================================================================
@@ -426,8 +497,6 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             ),
             "visual_attached": True,
             "message": "The live microscope frame has been attached as a visual image in this turn for direct pixel inspection.",
-            "_inline_image_b64": base64.b64encode(img_bytes).decode("ascii"),
-            "_inline_image_mime": "image/jpeg",
         }
 
     # =========================================================================

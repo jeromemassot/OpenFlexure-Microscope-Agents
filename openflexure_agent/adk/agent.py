@@ -40,7 +40,9 @@ Operational Rules:
 - Only invoke hardware tools when the user specifically asks you to inspect hardware or perform an action (e.g., move stage, capture image, autofocus, run tests).
 - If a hardware tool indicates that the microscope is offline or unreachable, politely inform the user, but continue to chat, answer questions, or help plan workflows.
 - When moving the stage, prefer modest relative increments unless the user explicitly requests large moves or absolute coordinates.
-- Clearly report coordinates, capture filenames, local saved paths (`local_path` / `local_folder`), and image IDs back to the user after completing operations.
+- **Capture & Scan Metadata Reporting Rule**: After completing `capture_image` or `run_tile_scan`, inspect the returned dictionary:
+  - If `output.path` is NOT present (which is the default when saving on the microscope hardware is unchecked in Settings), report ONLY the filename, tags, stage coordinates, and the user's local path (`local_path` or `local_folder`). **STRICTLY FORBIDDEN**: Do NOT include a `Microscope Storage Path` (or `Device Path` / `Microscope Path`) label or line in your response at all—not even to write "None" or "Not saved on microscope".
+  - Only report a microscope storage path when `saved_on_microscope` is `true` and `output.path` is explicitly present.
 """
 
 SCANNER_INSTRUCTION = """You are the OpenFlexure Automated Scanning Specialist (`scanner_specialist`), part of the 3-agent OpenFlexure system alongside `microscope_operator` (hardware control, diagnostics & general microscopy) and `medical_assistant` (visual description of the microscopic field, histological structure identification & tissue classification).
@@ -55,7 +57,7 @@ When requested to scan a region:
 3. Calculate the required grid dimensions (`grid_x`, `grid_y`, `grid_z`) and stride step sizes.
 4. Configure appropriate autofocus parameters for the scan.
 5. Trigger the tile scan (`run_tile_scan(folder_name=..., ...)`) and monitor completion.
-6. Report the total number of tiles acquired, the full local folder path (`local_folder`) where the tiles were saved, and their filenames/IDs.
+6. Report the total number of tiles acquired, the full local folder path (`local_folder`) where the tiles were saved, and their filenames. If `saved_on_microscope` is not `true`, do NOT include any `Microscope Storage Path` field or mention microscope storage in your summary.
 - If the user asks about the available agents, roles, or system capabilities, describe all 3 agents (`microscope_operator`, `medical_assistant`, and `scanner_specialist`) and their missions.
 - If the user subsequently asks for general stage movement, readiness diagnostics, or hardware settings, transfer back to `microscope_operator`. If they ask for histological description or tissue classification, transfer to `medical_assistant`.
 """
@@ -94,7 +96,7 @@ def _extract_image_from_tool_response(resp_dict: Dict[str, Any]) -> Optional[tup
     if not isinstance(resp_dict, dict):
         return None
 
-    # 1. Direct ADK tool dictionary with _inline_image_b64
+    # 1. Direct ADK tool dictionary with _inline_image_b64 (if any)
     if "_inline_image_b64" in resp_dict:
         b64_data = resp_dict.pop("_inline_image_b64", None)
         mime_type = resp_dict.pop("_inline_image_mime", "image/jpeg") or "image/jpeg"
@@ -115,6 +117,10 @@ def _extract_image_from_tool_response(resp_dict: Dict[str, Any]) -> Optional[tup
             except Exception:
                 pass
 
+    local_path = resp_dict.get("local_path")
+    if not local_path and isinstance(structured, dict):
+        local_path = structured.get("local_path")
+
     content_list = resp_dict.get("content")
     if isinstance(content_list, list):
         for item in content_list:
@@ -128,19 +134,20 @@ def _extract_image_from_tool_response(resp_dict: Dict[str, Any]) -> Optional[tup
             if item.get("type") == "text" and isinstance(item.get("text"), str):
                 try:
                     parsed = json.loads(item["text"])
-                    if isinstance(parsed, dict) and "_inline_image_b64" in parsed:
-                        b64_data = parsed.pop("_inline_image_b64", None)
-                        mime_type = parsed.pop("_inline_image_mime", "image/jpeg") or "image/jpeg"
-                        item["text"] = json.dumps(parsed)
-                        if b64_data and isinstance(b64_data, str):
-                            return base64.b64decode(b64_data), mime_type
+                    if isinstance(parsed, dict):
+                        if "_inline_image_b64" in parsed:
+                            b64_data = parsed.pop("_inline_image_b64", None)
+                            mime_type = parsed.pop("_inline_image_mime", "image/jpeg") or "image/jpeg"
+                            item["text"] = json.dumps(parsed)
+                            if b64_data and isinstance(b64_data, str):
+                                return base64.b64decode(b64_data), mime_type
+                        if not local_path and parsed.get("local_path"):
+                            local_path = parsed.get("local_path")
                 except Exception:
                     pass
 
-    # 3. Fallback: load directly from local_path if present on disk
-    local_path = resp_dict.get("local_path")
-    if not local_path and isinstance(structured, dict):
-        local_path = structured.get("local_path")
+    # 3. Primary path: load image bytes directly from local_path on disk
+    # (prevents storing multi-MB base64 strings inside JSON session events)
     if local_path and isinstance(local_path, str):
         p = Path(local_path)
         if p.exists() and p.is_file():
@@ -155,16 +162,18 @@ def _extract_image_from_tool_response(resp_dict: Dict[str, Any]) -> Optional[tup
 def _inject_microscope_vision_callback(callback_context: Any, llm_request: Any) -> Optional[Any]:
     """ADK before_model_callback that attaches live microscope JPEG frames as multimodal inline_data parts.
 
-    When an imaging tool (`inspect_microscope_field`, `get_live_snapshot`, `get_live_snapshot_info`,
-    or `capture_image`) executes, its returned JPEG bytes are converted into a `types.Part.from_bytes`
-    multimodal part on the user/function_response turn so Gemini visually inspects the actual pixels.
+    Only attaches an inline image part to the MOST RECENT function_response turn (so historical turns
+    do not re-attach heavy image payloads repeatedly) and strips any legacy `_inline_image_b64` keys
+    across all turns.
     """
     if not llm_request or not getattr(llm_request, "contents", None):
         return None
 
-    for content in llm_request.contents:
+    total_contents = len(llm_request.contents)
+    for idx, content in enumerate(llm_request.contents):
         if not content.parts:
             continue
+        is_latest_turn = idx >= total_contents - 2
         new_visual_parts: List[types.Part] = []
         already_has_inline_image = any(
             getattr(p, "inline_data", None) is not None for p in content.parts
@@ -173,7 +182,7 @@ def _inject_microscope_vision_callback(callback_context: Any, llm_request: Any) 
             fn_resp = getattr(part, "function_response", None)
             if fn_resp and isinstance(getattr(fn_resp, "response", None), dict):
                 extracted = _extract_image_from_tool_response(fn_resp.response)
-                if extracted and not already_has_inline_image:
+                if extracted and is_latest_turn and not already_has_inline_image:
                     img_bytes, mime_type = extracted
                     new_visual_parts.append(
                         types.Part.from_bytes(data=img_bytes, mime_type=mime_type)

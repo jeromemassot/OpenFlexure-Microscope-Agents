@@ -494,7 +494,19 @@
               class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-teal-500"
             />
             <p class="text-[11px] text-slate-500 mt-1">
-              Local directory where full-resolution captures downloaded from the microscope are automatically saved. Relative paths are resolved relative to the project root.
+              Local directory where full-resolution captures and tile scans downloaded from the microscope are automatically saved. Relative paths are resolved relative to the project root.
+            </p>
+          </div>
+
+          <div class="pt-2 border-t border-slate-800/80">
+            <div class="flex items-center space-x-3">
+              <input type="checkbox" id="cfg-save-on-microscope" class="rounded bg-slate-800 border-slate-700 text-teal-500 focus:ring-0 w-4 h-4">
+              <label for="cfg-save-on-microscope" class="text-sm text-slate-300 cursor-pointer">
+                Also save image captures on the local microscope hardware (<code class="text-teal-400 font-mono text-xs">OPENFLEXURE_SAVE_ON_MICROSCOPE</code>)
+              </label>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-1 ml-7">
+              Unchecked by default. When unchecked, captures and scan tiles are saved only in the local folder above and are automatically marked temporary and deleted from the microscope SD card immediately after download.
             </p>
           </div>
         </div>
@@ -624,6 +636,6 @@
 
   </main>
 
-  <script src="/static/app.js?v=2.5"></script>
+  <script src="/static/app.js?v=2.6"></script>
 </body>
 </html>

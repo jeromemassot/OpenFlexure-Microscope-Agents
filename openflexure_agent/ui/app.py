@@ -58,6 +58,7 @@ class EnvUpdateRequest(BaseModel):
     google_application_credentials: Optional[str] = None
     default_gemini_model: str = Field(default="gemini-4-hydrogen")
     default_capture_dir: str = Field(default="captures")
+    save_on_microscope: bool = Field(default=False)
 
 
 class CredentialVerifyRequest(BaseModel):
@@ -114,6 +115,7 @@ async def get_env_settings():
         "action_poll_interval_seconds": s.action_poll_interval_seconds,
         "mock_mode": s.mock_mode,
         "default_capture_dir": s.default_capture_dir,
+        "save_on_microscope": s.save_on_microscope,
         "google_api_key": s.google_api_key or "",
         "google_api_key_masked": masked_key,
         "has_api_key": bool(s.google_api_key),
@@ -134,6 +136,7 @@ async def update_env_settings(req: EnvUpdateRequest):
         OPENFLEXURE_ACTION_TIMEOUT_SECONDS=req.action_timeout_seconds,
         OPENFLEXURE_MOCK_MODE=req.mock_mode,
         OPENFLEXURE_DEFAULT_CAPTURE_DIR=req.default_capture_dir,
+        OPENFLEXURE_SAVE_ON_MICROSCOPE=req.save_on_microscope,
         GOOGLE_API_KEY=req.google_api_key if req.google_api_key else None,
         GOOGLE_GENAI_USE_VERTEXAI=req.google_genai_use_vertexai,
         GOOGLE_CLOUD_PROJECT=req.google_cloud_project if req.google_cloud_project else None,
@@ -455,17 +458,53 @@ async def execute_quick_action(req: MicroscopeActionRequest):
             }
         elif req.action == "capture":
             fname = req.params.get("filename", f"manual_{int(time.time())}")
-            res = await client.camera.capture(filename=fname, wait=True)
+            keep_on_microscope = bool(client.settings.save_on_microscope)
+            cname = fname if fname.lower().endswith((".jpeg", ".jpg")) else f"{fname}.jpeg"
+
+            if not keep_on_microscope:
+                img_bytes = await client.camera.capture_to_memory(use_video_port=False)
+                save_dir = Path(client.settings.default_capture_dir).expanduser()
+                save_dir.mkdir(parents=True, exist_ok=True)
+                dest_file = save_dir / cname
+                dest_file.write_bytes(img_bytes)
+                local_path = str(dest_file.resolve())
+                return {
+                    "status": "success",
+                    "message": f"Capture '{cname}' saved to {local_path}",
+                    "output": {
+                        "name": cname,
+                        "format": "jpeg",
+                        "local_path": local_path,
+                    },
+                    "local_path": local_path,
+                    "saved_locally": True,
+                    "saved_on_microscope": False,
+                }
+
+            stem = fname[:-5] if fname.lower().endswith(".jpeg") else (fname[:-4] if fname.lower().endswith(".jpg") else fname)
+            res = await client.camera.capture(
+                filename=stem,
+                temporary=False,
+                wait=True,
+            )
             local_path = None
-            if res.output and isinstance(res.output, dict):
-                cid = res.output.get("id")
-                cname = res.output.get("name") or (f"{fname}.jpeg" if not fname.endswith(".jpeg") else fname)
+            output_meta = dict(res.output) if isinstance(res.output, dict) else res.output
+            if isinstance(output_meta, dict):
+                cid = output_meta.get("id")
+                out_name = output_meta.get("name") or cname
+                if not out_name.lower().endswith((".jpeg", ".jpg")):
+                    out_name = f"{out_name}.jpeg"
+                dl_link = None
+                links = output_meta.get("links")
+                if isinstance(links, dict):
+                    dl_entry = links.get("download")
+                    dl_link = dl_entry.get("href") if isinstance(dl_entry, dict) else dl_entry
                 if cid:
                     try:
-                        img_bytes = await client.captures.download(cid, cname)
+                        img_bytes = await client.captures.download(cid, out_name, download_url=dl_link)
                         save_dir = Path(client.settings.default_capture_dir).expanduser()
                         save_dir.mkdir(parents=True, exist_ok=True)
-                        dest_file = save_dir / cname
+                        dest_file = save_dir / out_name
                         dest_file.write_bytes(img_bytes)
                         local_path = str(dest_file.resolve())
                     except Exception:
@@ -476,10 +515,11 @@ async def execute_quick_action(req: MicroscopeActionRequest):
             return {
                 "status": "success",
                 "message": msg,
-                "output": res.output,
+                "output": output_meta,
                 "action_id": res.id,
                 "local_path": local_path,
                 "saved_locally": bool(local_path),
+                "saved_on_microscope": True,
             }
         else:
             raise HTTPException(status_code=400, detail=f"Unknown action: {req.action}")

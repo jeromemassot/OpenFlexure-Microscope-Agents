@@ -1,6 +1,5 @@
 """Direct Google ADK Tool functions for OpenFlexure Microscope control."""
 
-import base64
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -22,6 +21,11 @@ class OpenFlexureDirectTools:
         save_dir = Path(base_str).expanduser()
         save_dir.mkdir(parents=True, exist_ok=True)
         return save_dir
+
+    def _should_save_on_microscope(self) -> bool:
+        """Return True if captures should also be retained on the microscope hardware storage."""
+        cfg = get_settings()
+        return bool(cfg.save_on_microscope)
 
     @staticmethod
     def _sanitize_folder_name(folder_name: str) -> str:
@@ -114,7 +118,7 @@ class OpenFlexureDirectTools:
         annotations: Optional[Dict[str, Any]] = None,
         bayer: bool = False,
     ) -> Dict[str, Any]:
-        """Take a high-resolution image capture, save it to microscope storage, and download it locally.
+        """Take a high-resolution image capture and save it to the configured local capture folder (and on the microscope only if enabled in Settings).
 
         Args:
             filename: Target basename for the image (without extension).
@@ -123,23 +127,62 @@ class OpenFlexureDirectTools:
             bayer: Whether to include raw sensor bayer data.
         """
         try:
+            import time as _time
+
+            keep_on_microscope = self._should_save_on_microscope()
+            effective_tags = tags or ["adk-agent"]
+            base_name = (filename or f"capture_{int(_time.time())}").strip()
+            cname = base_name if base_name.lower().endswith((".jpeg", ".jpg")) else f"{base_name}.jpeg"
+
+            if not keep_on_microscope:
+                # Capture directly in RAM without saving anything to the microscope SD card or gallery
+                img_bytes = await self.client.camera.capture_to_memory(
+                    bayer=bayer,
+                    use_video_port=False,
+                )
+                save_dir = self._get_base_capture_dir()
+                dest_file = save_dir / cname
+                dest_file.write_bytes(img_bytes)
+                local_path = str(dest_file.resolve())
+                return {
+                    "status": "success",
+                    "filename": cname,
+                    "format": "jpeg",
+                    "size_bytes": len(img_bytes),
+                    "tags": effective_tags,
+                    "annotations": annotations or {},
+                    "local_path": local_path,
+                    "saved_locally": True,
+                    "visual_attached": True,
+                }
+
+            # When saving on microscope hardware is explicitly enabled in Settings:
+            stem = base_name[:-5] if base_name.lower().endswith(".jpeg") else (base_name[:-4] if base_name.lower().endswith(".jpg") else base_name)
             action = await self.client.camera.capture(
-                filename=filename,
-                tags=tags or ["adk-agent"],
+                filename=stem,
+                tags=effective_tags,
                 annotations=annotations or {},
                 bayer=bayer,
+                temporary=False,
                 wait=True,
             )
             local_path = None
-            img_bytes = None
-            if action.output and isinstance(action.output, dict):
-                cid = action.output.get("id")
-                cname = action.output.get("name") or (f"{filename}.jpeg" if filename and not filename.endswith(".jpeg") else "capture.jpeg")
+            output_meta = dict(action.output) if isinstance(action.output, dict) else action.output
+            if isinstance(output_meta, dict):
+                cid = output_meta.get("id")
+                out_name = output_meta.get("name") or cname
+                if not out_name.lower().endswith((".jpeg", ".jpg")):
+                    out_name = f"{out_name}.jpeg"
+                dl_link = None
+                links = output_meta.get("links")
+                if isinstance(links, dict):
+                    dl_entry = links.get("download")
+                    dl_link = dl_entry.get("href") if isinstance(dl_entry, dict) else dl_entry
                 if cid:
                     try:
-                        img_bytes = await self.client.captures.download(cid, cname)
+                        img_bytes = await self.client.captures.download(cid, out_name, download_url=dl_link)
                         save_dir = self._get_base_capture_dir()
-                        dest_file = save_dir / cname
+                        dest_file = save_dir / out_name
                         dest_file.write_bytes(img_bytes)
                         local_path = str(dest_file.resolve())
                     except Exception:
@@ -148,14 +191,12 @@ class OpenFlexureDirectTools:
             res: Dict[str, Any] = {
                 "status": "success",
                 "action_id": action.id,
-                "output": action.output,
+                "output": output_meta,
+                "saved_on_microscope": True,
             }
             if local_path:
                 res["local_path"] = local_path
                 res["saved_locally"] = True
-            if img_bytes:
-                res["_inline_image_b64"] = base64.b64encode(img_bytes).decode("ascii")
-                res["_inline_image_mime"] = "image/jpeg"
                 res["visual_attached"] = True
             return res
         except Exception as e:
@@ -182,8 +223,6 @@ class OpenFlexureDirectTools:
                 "status": "acquired",
                 "local_path": str(dest_file.resolve()),
                 "visual_attached": True,
-                "_inline_image_b64": base64.b64encode(img_bytes).decode("ascii"),
-                "_inline_image_mime": "image/jpeg",
             }
         except Exception as e:
             return self._offline_error("get_live_snapshot", e)
@@ -298,12 +337,14 @@ class OpenFlexureDirectTools:
             except Exception:
                 pass
 
+            keep_on_microscope = self._should_save_on_microscope()
             action = await self.client.scan.tile(
                 grid=[grid_x, grid_y, grid_z],
                 stride_size=[stride_x, stride_y, stride_z],
                 autofocus_dz=autofocus_dz,
                 fast_autofocus=fast_autofocus,
                 filename=filename,
+                temporary=not keep_on_microscope,
                 wait=True,
             )
 
@@ -325,15 +366,46 @@ class OpenFlexureDirectTools:
             for idx, cid in enumerate(capture_ids):
                 cap_meta = all_caps_map.get(cid)
                 cname = (cap_meta.name if cap_meta and cap_meta.name else None) or f"{filename}_tile_{idx}.jpeg"
-                if not cname.endswith(".jpeg") and not cname.endswith(".jpg"):
+                if not cname.lower().endswith((".jpeg", ".jpg")):
                     cname = f"{cname}.jpeg"
+                dl_link = None
+                if cap_meta and isinstance(cap_meta.links, dict):
+                    dl_entry = cap_meta.links.get("download")
+                    dl_link = dl_entry.get("href") if isinstance(dl_entry, dict) else dl_entry
                 try:
-                    img_bytes = await self.client.captures.download(cid, cname)
+                    img_bytes = await self.client.captures.download(cid, cname, download_url=dl_link)
                     dest_file = scan_dir / cname
                     dest_file.write_bytes(img_bytes)
                     saved_files.append(str(dest_file.resolve()))
                 except Exception:
                     pass
+                if not keep_on_microscope:
+                    try:
+                        await self.client.captures.delete(cid)
+                    except Exception:
+                        pass
+
+            if not keep_on_microscope:
+                # Ensure any remaining newly created captures from this scan are purged from the microscope
+                try:
+                    for c in await self.client.captures.list():
+                        if c.id not in existing_ids:
+                            try:
+                                await self.client.captures.delete(c.id)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+
+                return {
+                    "status": "success",
+                    "total_tiles": grid_x * grid_y * grid_z,
+                    "folder_name": safe_folder,
+                    "local_folder": str(scan_dir.resolve()),
+                    "saved_tiles_count": len(saved_files),
+                    "saved_files": saved_files,
+                    "saved_locally": len(saved_files) > 0,
+                }
 
             return {
                 "status": "success",
@@ -344,6 +416,7 @@ class OpenFlexureDirectTools:
                 "saved_tiles_count": len(saved_files),
                 "saved_files": saved_files,
                 "saved_locally": len(saved_files) > 0,
+                "saved_on_microscope": True,
             }
         except Exception as e:
             return self._offline_error("run_tile_scan", e)
@@ -439,8 +512,6 @@ class OpenFlexureDirectTools:
                 ),
                 "visual_attached": True,
                 "message": "The live microscope frame has been attached as a visual image in this turn for direct pixel inspection.",
-                "_inline_image_b64": base64.b64encode(img_bytes).decode("ascii"),
-                "_inline_image_mime": "image/jpeg",
             }
         except Exception as e:
             return self._offline_error("inspect_microscope_field", e)

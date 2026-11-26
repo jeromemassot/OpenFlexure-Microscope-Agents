@@ -7,7 +7,7 @@ import io
 import time
 import uuid
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -202,7 +202,10 @@ def create_mock_app() -> FastAPI:
         return _create_action("camera_capture", payload, output=capture_info)
 
     @app.post("/api/v2/actions/camera/ram-capture/")
-    async def camera_ram_capture(payload: Dict[str, Any]):
+    async def camera_ram_capture(payload: Dict[str, Any], request: Request):
+        accept = (request.headers.get("accept") or "").lower()
+        if "image/jpeg" in accept:
+            return Response(content=TEST_JPEG, media_type="image/jpeg")
         return _create_action("ram_capture", payload, output={"status": "captured_in_ram"})
 
     @app.post("/api/v2/actions/camera/preview/start")

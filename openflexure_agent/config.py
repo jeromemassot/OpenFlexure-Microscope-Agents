@@ -2,12 +2,15 @@
 
 import os
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 load_dotenv()
+
+_last_env_mtime: Optional[float] = Path(".env").stat().st_mtime if Path(".env").exists() else None
 
 
 SUPPORTED_GEMINI_MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash")
@@ -124,6 +127,12 @@ class Settings(BaseSettings):
         description="Default local directory where captured images are downloaded and saved",
     )
 
+    save_on_microscope: bool = Field(
+        default=False,
+        alias="OPENFLEXURE_SAVE_ON_MICROSCOPE",
+        description="Whether to also retain captured images on the local microscope hardware storage (SD card)",
+    )
+
     def save_to_env_file(self, filepath: str = ".env") -> None:
         """Write current settings to a formatted .env file and update os.environ."""
         lines = [
@@ -139,6 +148,7 @@ class Settings(BaseSettings):
             "",
             "# --- Image Capture Storage ---",
             f"OPENFLEXURE_DEFAULT_CAPTURE_DIR={self.default_capture_dir}",
+            f"OPENFLEXURE_SAVE_ON_MICROSCOPE={'true' if self.save_on_microscope else 'false'}",
             "",
             "# --- Google AI Studio (Gemini Developer API) ---",
             f"GOOGLE_API_KEY={self.google_api_key or ''}",
@@ -161,6 +171,7 @@ class Settings(BaseSettings):
         os.environ["OPENFLEXURE_BASE_URL"] = self.base_url
         os.environ["OPENFLEXURE_MOCK_MODE"] = "true" if self.mock_mode else "false"
         os.environ["OPENFLEXURE_DEFAULT_CAPTURE_DIR"] = self.default_capture_dir
+        os.environ["OPENFLEXURE_SAVE_ON_MICROSCOPE"] = "true" if self.save_on_microscope else "false"
         if self.google_api_key:
             os.environ["GOOGLE_API_KEY"] = self.google_api_key
             os.environ["GEMINI_API_KEY"] = self.google_api_key
@@ -179,15 +190,19 @@ class Settings(BaseSettings):
             os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = self.google_application_credentials
         os.environ["DEFAULT_GEMINI_MODEL"] = self.default_gemini_model
 
-        # Invalidate cache
-        get_settings.cache_clear()
+        # Invalidate cache and update tracked .env mtime
+        global _last_env_mtime
+        env_p = Path(filepath)
+        _last_env_mtime = env_p.stat().st_mtime if env_p.exists() else None
+        _get_cached_settings.cache_clear()
 
 
 @lru_cache()
-def get_settings() -> Settings:
-    """Return cached application settings singleton and sync to os.environ."""
+def _get_cached_settings() -> Settings:
+    """Internal cached settings loader."""
     settings = Settings()
     os.environ["OPENFLEXURE_DEFAULT_CAPTURE_DIR"] = settings.default_capture_dir
+    os.environ["OPENFLEXURE_SAVE_ON_MICROSCOPE"] = "true" if settings.save_on_microscope else "false"
     if settings.google_api_key:
         os.environ["GOOGLE_API_KEY"] = settings.google_api_key
         os.environ["GEMINI_API_KEY"] = settings.google_api_key
@@ -198,3 +213,19 @@ def get_settings() -> Settings:
         if settings.google_cloud_location:
             os.environ["GOOGLE_CLOUD_LOCATION"] = settings.google_cloud_location
     return settings
+
+
+def get_settings() -> Settings:
+    """Return application settings, automatically reloading if .env changed on disk."""
+    global _last_env_mtime
+    env_path = Path(".env")
+    current_mtime = env_path.stat().st_mtime if env_path.exists() else None
+    if current_mtime != _last_env_mtime:
+        _last_env_mtime = current_mtime
+        if current_mtime is not None:
+            load_dotenv(dotenv_path=env_path, override=True)
+        _get_cached_settings.cache_clear()
+    return _get_cached_settings()
+
+
+get_settings.cache_clear = _get_cached_settings.cache_clear  # type: ignore[attr-defined]

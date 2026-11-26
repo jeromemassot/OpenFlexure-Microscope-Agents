@@ -89,12 +89,14 @@ class OpenFlexureClient:
                     base_url="http://test",
                     timeout=httpx.Timeout(self.timeout, connect=5.0),
                     headers={"Accept": "application/json"},
+                    follow_redirects=True,
                 )
             else:
                 self._async_client = httpx.AsyncClient(
                     base_url=self.base_url,
                     timeout=httpx.Timeout(self.timeout, connect=5.0),
                     headers={"Accept": "application/json"},
+                    follow_redirects=True,
                 )
         return self._async_client
 
@@ -106,6 +108,7 @@ class OpenFlexureClient:
                 base_url=self.base_url,
                 timeout=httpx.Timeout(self.timeout, connect=5.0),
                 headers={"Accept": "application/json"},
+                follow_redirects=True,
             )
         return self._sync_client
 
@@ -144,7 +147,11 @@ class OpenFlexureClient:
     async def get_raw(self, path: str, params: Optional[Dict[str, Any]] = None) -> bytes:
         """Execute async GET returning raw bytes (e.g. for images/zips)."""
         try:
-            resp = await self.http.get(path, params=params)
+            resp = await self.http.get(
+                path,
+                params=params,
+                headers={"Accept": "image/jpeg, application/octet-stream, */*"},
+            )
             resp.raise_for_status()
             return resp.content
         except httpx.HTTPStatusError as e:
@@ -189,7 +196,10 @@ class OpenFlexureClient:
             resp = await self.http.delete(path)
             resp.raise_for_status()
             if resp.content:
-                return resp.json()
+                try:
+                    return resp.json()
+                except ValueError:
+                    return {"status": "deleted"}
             return {"status": "deleted"}
         except httpx.HTTPStatusError as e:
             raise OpenFlexureAPIError(

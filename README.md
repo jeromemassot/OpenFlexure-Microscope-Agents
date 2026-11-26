@@ -163,7 +163,8 @@ From the Web UI you can:
 | :--- | :--- | :--- |
 | `OPENFLEXURE_BASE_URL` | `http://microscope.local:5000` | Base URL of the OpenFlexure HTTP server on Raspberry Pi 4. |
 | `OPENFLEXURE_MOCK_MODE` | `false` | Route client requests to the in-process simulated microscope (`true`/`false`). |
-| `OPENFLEXURE_DEFAULT_CAPTURE_DIR` | `captures` | Local directory where captured full-resolution images are automatically downloaded. |
+| `OPENFLEXURE_DEFAULT_CAPTURE_DIR` | `captures` | Local directory where captured full-resolution images and scan tiles are automatically downloaded. |
+| `OPENFLEXURE_SAVE_ON_MICROSCOPE` | `false` | Whether to also retain captured images on the local microscope hardware SD card (`true`/`false`). When `false` (default), captures and scan tiles are marked `temporary=True` and immediately deleted from the microscope via `DELETE /api/v2/captures/{id}` after local download. |
 | `OPENFLEXURE_TIMEOUT_SECONDS` | `10.0` | Timeout (seconds) for standard HTTP requests. |
 | `OPENFLEXURE_ACTION_TIMEOUT_SECONDS` | `120.0` | Maximum polling timeout (seconds) for long-running hardware actions (moves, scans). |
 | `OPENFLEXURE_ACTION_POLL_INTERVAL_SECONDS` | `0.25` | Polling interval (seconds) while waiting on pending microscope actions. |

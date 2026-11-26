@@ -140,6 +140,9 @@ async function loadSettings() {
     if (document.getElementById("cfg-capture-dir")) {
       document.getElementById("cfg-capture-dir").value = data.default_capture_dir || "captures";
     }
+    if (document.getElementById("cfg-save-on-microscope")) {
+      document.getElementById("cfg-save-on-microscope").checked = !!data.save_on_microscope;
+    }
 
     const resolvedModel = SUPPORTED_MODELS.includes(data.default_gemini_model)
       ? data.default_gemini_model
@@ -213,6 +216,7 @@ async function handleSettingsSave(e) {
     google_application_credentials: document.getElementById("cfg-vertex-creds").value.trim() || null,
     default_gemini_model: document.getElementById("cfg-default-model").value,
     default_capture_dir: document.getElementById("cfg-capture-dir") ? (document.getElementById("cfg-capture-dir").value.trim() || "captures") : "captures",
+    save_on_microscope: document.getElementById("cfg-save-on-microscope") ? document.getElementById("cfg-save-on-microscope").checked : false,
   };
 
   try {
