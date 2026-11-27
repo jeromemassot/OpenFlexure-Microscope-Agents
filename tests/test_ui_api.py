@@ -36,6 +36,14 @@ async def test_ui_index(ui_client):
     assert "readiness self-test" in resp.text
     assert "self-test-fold-btn" in resp.text
     assert "self-test-body" in resp.text
+    assert "/static/favicon.svg" in resp.text
+
+    fav_resp = await ui_client.get("/static/favicon.svg")
+    assert fav_resp.status_code == 200
+    assert "image/svg+xml" in fav_resp.headers["content-type"]
+
+    ico_resp = await ui_client.get("/favicon.ico")
+    assert ico_resp.status_code == 200
 
 
 @pytest.mark.asyncio
