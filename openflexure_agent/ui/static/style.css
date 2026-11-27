@@ -243,6 +243,36 @@ html.light ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
 
+/* Captured Images Thumbnails & Tag Chips */
+.capture-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.42rem;
+  border-radius: 9999px;
+  font-size: 0.625rem;
+  line-height: 1.25;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+  background: rgba(20, 184, 166, 0.14);
+  border: 1px solid rgba(20, 184, 166, 0.35);
+  color: #5eead4;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.light .capture-tag-chip {
+  background: #ccfbf1 !important;
+  border-color: #5eead4 !important;
+  color: #0f766e !important;
+}
+
+html.light #capture-lightbox-dialog {
+  background-color: #ffffff !important;
+  border-color: #cbd5e1 !important;
+}
+
 /* ========================================================================= */
 /* Chat Markdown Content Typography (.markdown-content)                      */
 /* ========================================================================= */

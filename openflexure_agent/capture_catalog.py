@@ -1,0 +1,227 @@
+"""Local captured image catalog, tag persistence, and safe file resolution."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from openflexure_agent.config import get_settings
+
+METADATA_FILENAME = ".captures_metadata.json"
+INTERNAL_SCRATCH_FILENAMES = {
+    "live_stream_snapshot.jpeg",
+    "medical_inspection_fov.jpeg",
+}
+SUPPORTED_IMAGE_EXTENSIONS = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".bmp",
+    ".gif",
+}
+
+
+def resolve_capture_dir(capture_dir: Optional[str] = None, create: bool = False) -> Path:
+    """Resolve the user's configured capture folder."""
+    cfg = get_settings()
+    raw = (capture_dir or cfg.default_capture_dir or "captures").strip() or "captures"
+    folder = Path(raw).expanduser()
+    if create:
+        folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def normalize_tags(tags: Optional[Any]) -> List[str]:
+    """Normalize tags from a list or comma-separated string into a clean deduplicated list."""
+    if not tags:
+        return []
+    raw_items: List[str] = []
+    if isinstance(tags, str):
+        raw_items = [part.strip() for part in tags.split(",")]
+    elif isinstance(tags, (list, tuple, set)):
+        for item in tags:
+            if item is not None:
+                raw_items.append(str(item).strip())
+    seen = set()
+    cleaned: List[str] = []
+    for t in raw_items:
+        if t and t not in seen:
+            seen.add(t)
+            cleaned.append(t)
+    return cleaned
+
+
+def _load_metadata_index(base_dir: Path) -> Dict[str, Dict[str, Any]]:
+    meta_file = base_dir / METADATA_FILENAME
+    if not meta_file.is_file():
+        return {}
+    try:
+        data = json.loads(meta_file.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("captures"), dict):
+            return data["captures"]
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_metadata_index(base_dir: Path, entries: Dict[str, Dict[str, Any]]) -> None:
+    base_dir.mkdir(parents=True, exist_ok=True)
+    meta_file = base_dir / METADATA_FILENAME
+    payload = {"version": 1, "captures": entries}
+    meta_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def record_capture_metadata(
+    base_dir: Path,
+    image_path: Path,
+    tags: Optional[Any] = None,
+    annotations: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Persist tags and annotations for a saved capture inside `<base_dir>/.captures_metadata.json`."""
+    try:
+        resolved_base = base_dir.expanduser().resolve()
+        resolved_img = image_path.expanduser().resolve()
+        rel_posix = resolved_img.relative_to(resolved_base).as_posix()
+    except Exception:
+        rel_posix = image_path.name
+
+    clean_tags = normalize_tags(tags)
+    clean_annotations = dict(annotations) if isinstance(annotations, dict) else {}
+
+    try:
+        entries = _load_metadata_index(base_dir)
+        entries[rel_posix] = {
+            "tags": clean_tags,
+            "annotations": clean_annotations,
+            "updated_at": time.time(),
+        }
+        _save_metadata_index(base_dir, entries)
+    except Exception:
+        pass
+
+
+def _extract_embedded_jpeg_tags(file_path: Path) -> List[str]:
+    """Best-effort extraction of `"tags": [...]` from OpenFlexure EXIF UserComment / JPEG header segments."""
+    if file_path.suffix.lower() not in (".jpg", ".jpeg"):
+        return []
+    try:
+        with file_path.open("rb") as fh:
+            header = fh.read(65536)
+        text_chunk = header.decode("utf-8", errors="ignore")
+        for match in re.finditer(r'"tags"\s*:\s*\[([^\]]*)\]', text_chunk):
+            arr_text = f"[{match.group(1)}]"
+            try:
+                parsed = json.loads(arr_text)
+                if isinstance(parsed, list):
+                    return normalize_tags(parsed)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return []
+
+
+def list_local_captures(base_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """List all captured images in the user's configured capture folder (including scan subfolders)."""
+    folder = base_dir if base_dir is not None else resolve_capture_dir(create=False)
+    display_folder = str(folder)
+
+    if not folder.exists() or not folder.is_dir():
+        return {
+            "folder": display_folder,
+            "folder_resolved": str(folder.resolve()) if folder.exists() else display_folder,
+            "count": 0,
+            "all_tags": [],
+            "captures": [],
+        }
+
+    resolved_root = folder.resolve()
+    meta_entries = _load_metadata_index(resolved_root)
+    items: List[Dict[str, Any]] = []
+    all_tags_set = set()
+
+    for file_path in resolved_root.rglob("*"):
+        if not file_path.is_file():
+            continue
+        if file_path.suffix.lower() not in SUPPORTED_IMAGE_EXTENSIONS:
+            continue
+
+        try:
+            rel_parts = file_path.relative_to(resolved_root).parts
+        except Exception:
+            continue
+
+        # Skip hidden files or hidden directories
+        if any(part.startswith(".") for part in rel_parts):
+            continue
+
+        rel_posix = "/".join(rel_parts)
+
+        # Skip internal live vision scratch files unless explicitly recorded as a user capture
+        if len(rel_parts) == 1 and file_path.name in INTERNAL_SCRATCH_FILENAMES and rel_posix not in meta_entries:
+            continue
+
+        try:
+            st = file_path.stat()
+        except OSError:
+            continue
+
+        entry = meta_entries.get(rel_posix)
+        if isinstance(entry, dict) and "tags" in entry:
+            tags = normalize_tags(entry.get("tags"))
+            annotations = entry.get("annotations") if isinstance(entry.get("annotations"), dict) else {}
+        else:
+            tags = _extract_embedded_jpeg_tags(file_path)
+            annotations = {}
+
+        for t in tags:
+            all_tags_set.add(t)
+
+        subfolder = "/".join(rel_parts[:-1]) if len(rel_parts) > 1 else ""
+        mtime_ms = int(st.st_mtime * 1000)
+        encoded_path = urllib.parse.quote(rel_posix, safe="")
+
+        items.append({
+            "path": rel_posix,
+            "name": file_path.name,
+            "subfolder": subfolder,
+            "size_bytes": st.st_size,
+            "modified_at": st.st_mtime,
+            "tags": tags,
+            "annotations": annotations,
+            "url": f"/api/captures/file?path={encoded_path}&v={mtime_ms}",
+        })
+
+    items.sort(key=lambda x: x["modified_at"], reverse=True)
+
+    return {
+        "folder": display_folder,
+        "folder_resolved": str(resolved_root),
+        "count": len(items),
+        "all_tags": sorted(all_tags_set, key=str.lower),
+        "captures": items,
+    }
+
+
+def resolve_safe_capture_file(rel_path: str, base_dir: Optional[Path] = None) -> Path:
+    """Resolve a relative capture path safely within the configured capture folder."""
+    if not rel_path or not rel_path.strip():
+        raise FileNotFoundError("Empty capture path")
+
+    folder = (base_dir if base_dir is not None else resolve_capture_dir(create=False)).resolve()
+    candidate = (folder / rel_path.lstrip("/\\")).resolve()
+
+    if not candidate.is_relative_to(folder):
+        raise PermissionError("Capture path escapes configured capture folder")
+
+    if not candidate.is_file() or candidate.suffix.lower() not in SUPPORTED_IMAGE_EXTENSIONS:
+        raise FileNotFoundError(f"Capture image not found: {rel_path}")
+
+    return candidate

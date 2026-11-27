@@ -9,6 +9,7 @@ from google.adk.models.google_llm import Gemini
 from google.genai import types
 
 from openflexure_agent.adk.direct_tools import get_all_direct_tools
+from openflexure_agent.adk.local_llm import LocalOpenAILlm, is_local_model, strip_local_prefix
 from openflexure_agent.adk.mcp_toolset import create_openflexure_mcp_toolset
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
@@ -217,10 +218,17 @@ def _inject_microscope_vision_callback(callback_context: Any, llm_request: Any) 
     return None
 
 
-def _build_adk_model(model: str, settings: Optional[Settings] = None) -> Union[str, Gemini]:
-    """Configure ADK model target and ensure Vertex AI uses a supported endpoint for Gemini 4."""
+def _build_adk_model(model: str, settings: Optional[Settings] = None) -> Union[str, Gemini, LocalOpenAILlm]:
+    """Configure ADK model target (Google Gemini / Vertex AI or Local LM Studio / OpenAI-compatible)."""
     model_id = normalize_gemini_model(model)
     cfg = settings or get_settings()
+    if is_local_model(model_id):
+        raw_local_id = strip_local_prefix(model_id) or (cfg.local_llm_model or "medgemma-1.5-4b-it")
+        return LocalOpenAILlm(
+            model=raw_local_id,
+            base_url=cfg.local_llm_base_url,
+            timeout_seconds=cfg.action_timeout_seconds,
+        )
     if cfg.google_genai_use_vertexai:
         resolved_loc = resolve_vertex_location(model_id, cfg.google_cloud_location)
         client_kwargs: Dict[str, Any] = {"vertexai": True, "location": resolved_loc}

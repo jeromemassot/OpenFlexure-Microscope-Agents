@@ -208,3 +208,111 @@ def test_direct_tools_error_handling(mock_client):
     assert error_res["status"] == "error"
     assert "Invalid autofocus step parameter" in error_res["error"]
     assert "The microscope is online" in error_res["message"]
+
+
+def test_local_llm_agent_and_parsing(mock_client):
+    from openflexure_agent.adk.local_llm import (
+        LocalOpenAILlm,
+        _clean_thought_preamble,
+        _extract_json_tool_call,
+        _merge_consecutive_roles,
+        is_local_model,
+        normalize_local_endpoint_urls,
+        to_local_model_id,
+    )
+    from openflexure_agent.config import Settings
+
+    assert is_local_model("local/medgemma-1.5-4b-it") is True
+    assert is_local_model("medgemma-1.5-4b-it") is True
+    assert is_local_model("gemini-4-hydrogen") is False
+    assert to_local_model_id("medgemma-1.5-4b-it") == "local/medgemma-1.5-4b-it"
+    assert normalize_local_endpoint_urls("http://127.0.0.1:1234/") == (
+        "http://127.0.0.1:1234",
+        "http://127.0.0.1:1234/v1",
+    )
+    assert normalize_local_endpoint_urls("http://127.0.0.1:1234/v1") == (
+        "http://127.0.0.1:1234",
+        "http://127.0.0.1:1234/v1",
+    )
+
+    local_settings = Settings(
+        LOCAL_LLM_BASE_URL="http://127.0.0.1:1234",
+        LOCAL_LLM_MODEL="medgemma-1.5-4b-it",
+    )
+    local_agent = create_microscope_operator_agent(
+        model="local/medgemma-1.5-4b-it",
+        use_mcp=False,
+        client=mock_client,
+        settings=local_settings,
+    )
+    assert isinstance(local_agent.model, LocalOpenAILlm)
+    assert local_agent.model.model == "medgemma-1.5-4b-it"
+    assert local_agent.model.base_url == "http://127.0.0.1:1234"
+    for sub in local_agent.sub_agents:
+        assert isinstance(sub.model, LocalOpenAILlm)
+        assert sub.model.model == "medgemma-1.5-4b-it"
+
+    # Prompt-based JSON tool extraction (MedGemma 1.5 format)
+    sample_output = (
+        "thought\nUser wants stage coordinates.\n"
+        '```json\n{"name": "get_stage_position", "parameters": {}}\n```'
+    )
+    extracted = _extract_json_tool_call(sample_output, {"get_stage_position", "move_stage"})
+    assert extracted == ("get_stage_position", {})
+
+    # Thought preamble cleaning (both raw tokens and LM Studio stripped-token seam)
+    cleaned = _clean_thought_preamble("<unused94>thought\nThinking...\n<unused95>### Microscopic Findings\nClear cells.")
+    assert cleaned == "### Microscopic Findings\nClear cells."
+    seam_sample = (
+        "thought\n1. **Check result:** Tool returned x=0.\n"
+        "2. **Construct response:** State coordinates.The current stage position is:\n\n* X: 0"
+    )
+    assert _clean_thought_preamble(seam_sample) == "The current stage position is:\n\n* X: 0"
+
+    # Consecutive role merging for strict Jinja templates
+    merged = _merge_consecutive_roles([
+        {"role": "system", "content": "Sys"},
+        {"role": "user", "content": "Part 1"},
+        {"role": "user", "content": "Part 2"},
+    ])
+    assert len(merged) == 2
+    assert merged[1]["content"] == "Part 1\n\nPart 2"
+
+
+def test_capture_catalog_tags_and_path_safety(tmp_path):
+    import pytest as _pytest
+    from openflexure_agent.capture_catalog import (
+        list_local_captures,
+        record_capture_metadata,
+        resolve_safe_capture_file,
+    )
+
+    img1 = tmp_path / "slide_a.jpeg"
+    img1.write_bytes(b"\xff\xd8\xff\xe0test_jpeg_bytes_1\xff\xd9")
+    record_capture_metadata(tmp_path, img1, tags=["specimen-1", "brightfield"])
+
+    sub = tmp_path / "scan_batch"
+    sub.mkdir()
+    img2 = sub / "tile_0.jpeg"
+    img2.write_bytes(b"\xff\xd8\xff\xe0test_jpeg_bytes_2\xff\xd9")
+    record_capture_metadata(tmp_path, img2, tags=["tile-scan", "scan_batch"])
+
+    # Internal scratch frame should be hidden by default
+    scratch = tmp_path / "live_stream_snapshot.jpeg"
+    scratch.write_bytes(b"\xff\xd8\xff\xe0scratch\xff\xd9")
+
+    catalog = list_local_captures(base_dir=tmp_path)
+    assert catalog["count"] == 2
+    assert set(catalog["all_tags"]) == {"specimen-1", "brightfield", "tile-scan", "scan_batch"}
+    by_path = {c["path"]: c for c in catalog["captures"]}
+    assert by_path["slide_a.jpeg"]["tags"] == ["specimen-1", "brightfield"]
+    assert by_path["scan_batch/tile_0.jpeg"]["tags"] == ["tile-scan", "scan_batch"]
+    assert by_path["scan_batch/tile_0.jpeg"]["subfolder"] == "scan_batch"
+
+    resolved = resolve_safe_capture_file("slide_a.jpeg", base_dir=tmp_path)
+    assert resolved == img1.resolve()
+
+    with _pytest.raises(PermissionError):
+        resolve_safe_capture_file("../outside.jpeg", base_dir=tmp_path)
+
+

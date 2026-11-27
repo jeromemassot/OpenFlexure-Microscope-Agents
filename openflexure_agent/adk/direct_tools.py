@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import httpx
+from openflexure_agent.capture_catalog import normalize_tags, record_capture_metadata
 from openflexure_agent.client.api_client import OpenFlexureAPIError, OpenFlexureClient
 from openflexure_agent.config import get_settings
 
@@ -130,7 +131,7 @@ class OpenFlexureDirectTools:
             import time as _time
 
             keep_on_microscope = self._should_save_on_microscope()
-            effective_tags = tags or ["adk-agent"]
+            effective_tags = normalize_tags(tags)
             base_name = (filename or f"capture_{int(_time.time())}").strip()
             cname = base_name if base_name.lower().endswith((".jpeg", ".jpg")) else f"{base_name}.jpeg"
 
@@ -143,6 +144,7 @@ class OpenFlexureDirectTools:
                 save_dir = self._get_base_capture_dir()
                 dest_file = save_dir / cname
                 dest_file.write_bytes(img_bytes)
+                record_capture_metadata(save_dir, dest_file, tags=effective_tags, annotations=annotations)
                 local_path = str(dest_file.resolve())
                 return {
                     "status": "success",
@@ -184,6 +186,8 @@ class OpenFlexureDirectTools:
                         save_dir = self._get_base_capture_dir()
                         dest_file = save_dir / out_name
                         dest_file.write_bytes(img_bytes)
+                        out_tags = normalize_tags(output_meta.get("tags")) or effective_tags
+                        record_capture_metadata(save_dir, dest_file, tags=out_tags, annotations=annotations)
                         local_path = str(dest_file.resolve())
                     except Exception:
                         pass
@@ -376,6 +380,8 @@ class OpenFlexureDirectTools:
                     img_bytes = await self.client.captures.download(cid, cname, download_url=dl_link)
                     dest_file = scan_dir / cname
                     dest_file.write_bytes(img_bytes)
+                    tile_tags = normalize_tags((cap_meta.tags if cap_meta and cap_meta.tags else None) or ["tile-scan", safe_folder])
+                    record_capture_metadata(base_dir, dest_file, tags=tile_tags)
                     saved_files.append(str(dest_file.resolve()))
                 except Exception:
                     pass

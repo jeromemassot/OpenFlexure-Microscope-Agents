@@ -3,6 +3,23 @@
  */
 
 const SUPPORTED_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"];
+const GEMINI_MODEL_OPTIONS = [
+  {
+    value: "gemini-4-hydrogen",
+    chatLabel: "Gemini 4 Hydrogen (Flagship Efficiency, Recommended)",
+    settingsLabel: "Gemini 4 Hydrogen (Flagship intelligence, speed & agentic efficiency)",
+    shortLabel: "Gemini 4 Hydrogen",
+  },
+  {
+    value: "gemini-3.8-flash",
+    chatLabel: "Gemini 3.8 Flash (Fast & Intelligent)",
+    settingsLabel: "Gemini 3.8 Flash (Fast frontier-class reasoning)",
+    shortLabel: "Gemini 3.8 Flash",
+  },
+];
+let detectedLocalModels = [];
+let localEndpointOnline = false;
+let lastGeminiCredsValid = null;
 let activeTab = "agent";
 let currentModel = "gemini-4-hydrogen";
 let currentAuthMode = "studio";
@@ -11,6 +28,12 @@ let currentTheme = "system";
 let sessionSelfTestRun = false;
 let isSelfTesting = false;
 let currentSessionId = "session_" + Date.now();
+let capturedImagesList = [];
+let allCaptureTags = [];
+let selectedCaptureTagFilter = null;
+let capturesFolded = false;
+let lastCapturesFingerprint = "";
+let activeLightboxIndex = -1;
 
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
@@ -21,12 +44,26 @@ document.addEventListener("DOMContentLoaded", () => {
   loadMCPTools();
   refreshMicroscopeState();
   refreshMCPStatus();
+  loadCapturedImages(false);
 
-  // Background polling every 3 seconds for hardware state & MCP status
+  document.addEventListener("keydown", (e) => {
+    const modal = document.getElementById("capture-lightbox-modal");
+    if (!modal || modal.classList.contains("hidden")) return;
+    if (e.key === "Escape") {
+      closeCaptureLightbox();
+    } else if (e.key === "ArrowLeft") {
+      navigateCaptureLightbox(-1);
+    } else if (e.key === "ArrowRight") {
+      navigateCaptureLightbox(1);
+    }
+  });
+
+  // Background polling every 3 seconds for hardware state, MCP status & newly captured images
   setInterval(() => {
     if (isPolling) {
       refreshMicroscopeState(true);
       refreshMCPStatus(true);
+      loadCapturedImages(true);
     }
   }, 3000);
 });
@@ -123,6 +160,197 @@ function switchTab(tabName) {
 
 // --- Settings & .env Setup ---
 
+function isLocalModelId(modelName) {
+  if (!modelName) return false;
+  return modelName.startsWith("local/") || !modelName.startsWith("gemini-");
+}
+
+function stripLocalModelPrefix(modelName) {
+  if (!modelName) return "";
+  return modelName.startsWith("local/") ? modelName.slice(6) : modelName;
+}
+
+function toLocalSelectValue(rawId) {
+  const clean = stripLocalModelPrefix((rawId || "").trim());
+  return clean ? `local/${clean}` : "";
+}
+
+function rebuildModelDropdowns(preferredChatModel = null, preferredSettingsModel = null) {
+  const chatSelect = document.getElementById("agent-model-select");
+  const cfgSelect = document.getElementById("cfg-default-model");
+  const manualLocalInput = document.getElementById("cfg-local-llm-model");
+  const manualRawId = manualLocalInput ? manualLocalInput.value.trim() : "";
+
+  const chatTarget = preferredChatModel || (chatSelect ? chatSelect.value : "") || currentModel || "gemini-4-hydrogen";
+  const cfgTarget = preferredSettingsModel || (cfgSelect ? cfgSelect.value : "") || chatTarget;
+
+  // Deduplicated local options list: detected models first, plus manual/saved fallback if not in detected list
+  const localOptions = [];
+  const seenValues = new Set();
+
+  for (const m of detectedLocalModels) {
+    const val = m.select_value || toLocalSelectValue(m.id);
+    if (!val || seenValues.has(val)) continue;
+    seenValues.add(val);
+    const displayPart = m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id;
+    const statusSuffix = m.loaded ? " — Loaded" : "";
+    localOptions.push({
+      value: val,
+      label: `Local: ${displayPart}${statusSuffix}`,
+    });
+  }
+
+  for (const extraRaw of [manualRawId, isLocalModelId(chatTarget) ? chatTarget : "", isLocalModelId(cfgTarget) ? cfgTarget : ""]) {
+    const val = toLocalSelectValue(extraRaw);
+    const clean = stripLocalModelPrefix(extraRaw);
+    if (val && !seenValues.has(val)) {
+      seenValues.add(val);
+      localOptions.push({
+        value: val,
+        label: `Local: ${clean} (Configured)`,
+      });
+    }
+  }
+
+  function populateSelect(selectEl, isSettingsSelect, selectedVal) {
+    if (!selectEl) return;
+    selectEl.innerHTML = "";
+
+    const geminiGroup = document.createElement("optgroup");
+    geminiGroup.label = "Google Gemini Models";
+    for (const gm of GEMINI_MODEL_OPTIONS) {
+      const opt = document.createElement("option");
+      opt.value = gm.value;
+      opt.textContent = isSettingsSelect ? gm.settingsLabel : gm.chatLabel;
+      geminiGroup.appendChild(opt);
+    }
+    selectEl.appendChild(geminiGroup);
+
+    if (localOptions.length > 0) {
+      const localGroup = document.createElement("optgroup");
+      localGroup.label = "Local Endpoint Models (LM Studio / OpenAI)";
+      for (const lm of localOptions) {
+        const opt = document.createElement("option");
+        opt.value = lm.value;
+        opt.textContent = lm.label;
+        localGroup.appendChild(opt);
+      }
+      selectEl.appendChild(localGroup);
+    }
+
+    const normalizedTarget = isLocalModelId(selectedVal) ? toLocalSelectValue(selectedVal) : selectedVal;
+    const exists = Array.from(selectEl.options).some((o) => o.value === normalizedTarget);
+    selectEl.value = exists ? normalizedTarget : "gemini-4-hydrogen";
+  }
+
+  populateSelect(chatSelect, false, chatTarget);
+  populateSelect(cfgSelect, true, cfgTarget);
+}
+
+async function detectLocalModels(manual = false) {
+  const urlInput = document.getElementById("cfg-local-llm-url");
+  const modelInput = document.getElementById("cfg-local-llm-model");
+  const btn = document.getElementById("detect-local-llm-btn");
+  const resultSpan = document.getElementById("detect-local-llm-result");
+
+  const baseUrl = (urlInput && urlInput.value.trim()) ? urlInput.value.trim() : "http://127.0.0.1:1234";
+
+  if (manual && btn) {
+    btn.disabled = true;
+    if (resultSpan) {
+      resultSpan.innerHTML = '<span class="text-amber-400">Querying local endpoint for served models...</span>';
+    }
+  }
+
+  try {
+    const res = await fetch("/api/llm/detect-local", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base_url: baseUrl }),
+    });
+    const data = await res.json();
+
+    if (data.online) {
+      localEndpointOnline = true;
+      detectedLocalModels = Array.isArray(data.models) ? data.models : [];
+
+      if (data.active_model && modelInput) {
+        if (manual || !modelInput.value.trim()) {
+          modelInput.value = data.active_model.id;
+        }
+      }
+
+      rebuildModelDropdowns(currentModel);
+      updateModelBadge(currentModel);
+      refreshAuthStatusBadge();
+
+      if (resultSpan) {
+        if (data.active_model) {
+          const extraCount = Math.max(0, detectedLocalModels.length - 1);
+          const extraNote = extraCount > 0 ? ` (+${extraCount} other model${extraCount > 1 ? "s" : ""} available)` : "";
+          resultSpan.innerHTML = `<span class="text-emerald-400 font-medium">✓ Active model detected: ${escapeHtml(data.active_model.display_name)} (${escapeHtml(data.active_model.id)})${escapeHtml(extraNote)}</span>`;
+        } else {
+          resultSpan.innerHTML = `<span class="text-amber-400 font-medium">Connected to ${escapeHtml(data.base_url)}, but no chat/vision models were listed.</span>`;
+        }
+      }
+      return data;
+    } else {
+      localEndpointOnline = false;
+      detectedLocalModels = [];
+      rebuildModelDropdowns(currentModel);
+      updateModelBadge(currentModel);
+      refreshAuthStatusBadge();
+
+      if (resultSpan) {
+        if (manual) {
+          resultSpan.innerHTML = `<span class="text-rose-400 font-medium">✕ ${escapeHtml(data.message || "Cannot reach local endpoint")}</span>`;
+        } else {
+          resultSpan.innerHTML = `<span class="text-slate-500">Local endpoint offline (${escapeHtml(baseUrl)})</span>`;
+        }
+      }
+      return data;
+    }
+  } catch (err) {
+    localEndpointOnline = false;
+    if (resultSpan && manual) {
+      resultSpan.innerHTML = `<span class="text-rose-400">✕ Error: ${escapeHtml(err.message)}</span>`;
+    }
+    return { online: false };
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function refreshAuthStatusBadge() {
+  const credsBadge = document.getElementById("badge-creds");
+  const credsDot = document.getElementById("badge-creds-dot");
+  const credsText = document.getElementById("badge-creds-text");
+  if (!credsBadge || !credsDot || !credsText) return;
+
+  if (isLocalModelId(currentModel)) {
+    if (localEndpointOnline) {
+      credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-950/70 border border-emerald-700/60 text-emerald-300";
+      credsDot.className = "w-2 h-2 rounded-full bg-emerald-400";
+      credsText.textContent = "Local LLM: Online";
+    } else {
+      credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-950/60 border border-amber-800 text-amber-300";
+      credsDot.className = "w-2 h-2 rounded-full bg-amber-400";
+      credsText.textContent = "Local LLM: Offline";
+    }
+    return;
+  }
+
+  if (lastGeminiCredsValid === true) {
+    credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-950/70 border border-emerald-700/60 text-emerald-300";
+    credsDot.className = "w-2 h-2 rounded-full bg-emerald-400";
+    credsText.textContent = "Gemini: Ready";
+  } else if (lastGeminiCredsValid === false) {
+    credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-950/60 border border-rose-800 text-rose-300";
+    credsDot.className = "w-2 h-2 rounded-full bg-rose-400";
+    credsText.textContent = "Gemini: Unverified";
+  }
+}
+
 async function loadSettings() {
   try {
     const res = await fetch("/api/env");
@@ -137,6 +365,13 @@ async function loadSettings() {
     document.getElementById("cfg-vertex-location").value = data.google_cloud_location || "global";
     document.getElementById("cfg-vertex-creds").value = data.google_application_credentials || "";
 
+    if (document.getElementById("cfg-local-llm-url")) {
+      document.getElementById("cfg-local-llm-url").value = data.local_llm_base_url || "http://127.0.0.1:1234";
+    }
+    if (document.getElementById("cfg-local-llm-model")) {
+      document.getElementById("cfg-local-llm-model").value = data.local_llm_model || "";
+    }
+
     if (document.getElementById("cfg-capture-dir")) {
       document.getElementById("cfg-capture-dir").value = data.default_capture_dir || "captures";
     }
@@ -144,12 +379,13 @@ async function loadSettings() {
       document.getElementById("cfg-save-on-microscope").checked = !!data.save_on_microscope;
     }
 
-    const resolvedModel = SUPPORTED_MODELS.includes(data.default_gemini_model)
-      ? data.default_gemini_model
-      : "gemini-4-hydrogen";
-    document.getElementById("cfg-default-model").value = resolvedModel;
+    const savedDefault = data.default_gemini_model || "gemini-4-hydrogen";
+    const resolvedModel = SUPPORTED_MODELS.includes(savedDefault)
+      ? savedDefault
+      : (isLocalModelId(savedDefault) ? toLocalSelectValue(savedDefault) : "gemini-4-hydrogen");
+
     currentModel = resolvedModel;
-    document.getElementById("agent-model-select").value = resolvedModel;
+    rebuildModelDropdowns(resolvedModel, resolvedModel);
     updateModelBadge(resolvedModel);
 
     currentMicroscopeBaseUrl = data.base_url || "http://microscope.local:5000";
@@ -161,7 +397,9 @@ async function loadSettings() {
       setAuthMode("studio");
     }
 
-    // Automatically verify credentials on load
+    // Automatically detect models served by the local endpoint, load captures, and verify Gemini credentials
+    detectLocalModels(false);
+    loadCapturedImages(true);
     verifyCredentials(false);
   } catch (err) {
     console.error("Failed to load settings:", err);
@@ -214,6 +452,8 @@ async function handleSettingsSave(e) {
     google_cloud_project: document.getElementById("cfg-vertex-project").value.trim() || null,
     google_cloud_location: document.getElementById("cfg-vertex-location").value.trim() || "global",
     google_application_credentials: document.getElementById("cfg-vertex-creds").value.trim() || null,
+    local_llm_base_url: document.getElementById("cfg-local-llm-url") ? (document.getElementById("cfg-local-llm-url").value.trim() || "http://127.0.0.1:1234") : "http://127.0.0.1:1234",
+    local_llm_model: document.getElementById("cfg-local-llm-model") ? (document.getElementById("cfg-local-llm-model").value.trim() || null) : null,
     default_gemini_model: document.getElementById("cfg-default-model").value,
     default_capture_dir: document.getElementById("cfg-capture-dir") ? (document.getElementById("cfg-capture-dir").value.trim() || "captures") : "captures",
     save_on_microscope: document.getElementById("cfg-save-on-microscope") ? document.getElementById("cfg-save-on-microscope").checked : false,
@@ -232,9 +472,12 @@ async function handleSettingsSave(e) {
     setTimeout(() => toast.classList.add("hidden"), 4000);
 
     currentModel = payload.default_gemini_model;
+    await detectLocalModels(false);
+    rebuildModelDropdowns(currentModel, currentModel);
     document.getElementById("agent-model-select").value = currentModel;
     updateModelBadge(currentModel);
     refreshMicroscopeState();
+    loadCapturedImages(false);
     verifyCredentials(false);
   } catch (err) {
     alert("Failed to save settings: " + err.message);
@@ -261,7 +504,7 @@ async function verifyCredentials(manual = true) {
     google_cloud_project: document.getElementById("cfg-vertex-project") ? document.getElementById("cfg-vertex-project").value.trim() : null,
     google_cloud_location: document.getElementById("cfg-vertex-location") ? document.getElementById("cfg-vertex-location").value.trim() : "global",
     google_application_credentials: document.getElementById("cfg-vertex-creds") ? document.getElementById("cfg-vertex-creds").value.trim() : null,
-    model: currentModel || "gemini-4-hydrogen",
+    model: (!isLocalModelId(currentModel) && currentModel) ? currentModel : "gemini-4-hydrogen",
   };
 
   try {
@@ -272,32 +515,22 @@ async function verifyCredentials(manual = true) {
     });
     const data = await res.json();
 
+    lastGeminiCredsValid = !!data.valid;
+    refreshAuthStatusBadge();
+
     if (data.valid) {
-      if (credsBadge && credsDot && credsText) {
-        credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-950/70 border border-emerald-700/60 text-emerald-300";
-        credsDot.className = "w-2 h-2 rounded-full bg-emerald-400";
-        credsText.textContent = "Gemini: Ready";
-      }
       if (resultSpan) {
         resultSpan.innerHTML = `<span class="text-emerald-400 font-medium">✓ ${escapeHtml(data.message)}</span>`;
       }
     } else {
-      if (credsBadge && credsDot && credsText) {
-        credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-950/60 border border-rose-800 text-rose-300";
-        credsDot.className = "w-2 h-2 rounded-full bg-rose-400";
-        credsText.textContent = "Gemini: Unverified";
-      }
       if (resultSpan) {
         resultSpan.innerHTML = `<span class="text-rose-400 font-medium">✕ ${escapeHtml(data.message || data.error || "Verification failed")}</span>`;
       }
     }
     return data.valid;
   } catch (err) {
-    if (credsBadge && credsDot && credsText) {
-      credsBadge.className = "flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-950/60 border border-rose-800 text-rose-300";
-      credsDot.className = "w-2 h-2 rounded-full bg-rose-400";
-      credsText.textContent = "Gemini: Error";
-    }
+    lastGeminiCredsValid = false;
+    refreshAuthStatusBadge();
     if (resultSpan) {
       resultSpan.innerHTML = `<span class="text-rose-400">✕ Error: ${escapeHtml(err.message)}</span>`;
     }
@@ -669,6 +902,9 @@ async function quickAction(actionName) {
     if (cameraMode === "snapshot") {
       refreshSnapshot();
     }
+    if (actionName === "capture") {
+      loadCapturedImages(false);
+    }
   } catch (err) {
     console.error("Quick action error:", err);
   }
@@ -790,14 +1026,20 @@ function getAgentAuthorLabel(author) {
 function onModelChange(val) {
   currentModel = val;
   updateModelBadge(val);
+  refreshAuthStatusBadge();
 }
 
 function updateModelBadge(modelName) {
   const badgeText = document.getElementById("badge-model-text");
+  if (!badgeText) return;
   if (modelName === "gemini-3.8-flash") {
     badgeText.textContent = "Gemini 3.8 Flash";
   } else if (modelName === "gemini-4-hydrogen") {
     badgeText.textContent = "Gemini 4 Hydrogen";
+  } else if (isLocalModelId(modelName)) {
+    const rawId = stripLocalModelPrefix(modelName);
+    const match = detectedLocalModels.find((m) => m.id === rawId || m.select_value === modelName);
+    badgeText.textContent = match ? `Local: ${match.display_name}` : `Local: ${rawId}`;
   } else {
     badgeText.textContent = modelName;
   }
@@ -950,6 +1192,7 @@ async function handleChatSubmit(e) {
     refreshMicroscopeState();
     refreshSnapshot();
     syncLatestSelfTestCard();
+    loadCapturedImages(false);
   } catch (err) {
     const loadingEl = document.getElementById(loadingId);
     if (loadingEl) {
@@ -1111,5 +1354,319 @@ function escapeHtml(text) {
     '"': "&quot;",
     "'": "&#039;",
   };
-  return text.replace(/[&<>"']/g, m => map[m]);
+  return String(text).replace(/[&<>"']/g, m => map[m]);
+}
+
+// --- Captured Images Browser & Full-Resolution Lightbox ---
+
+function formatFileSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatCaptureTimestamp(epochSeconds) {
+  if (!epochSeconds) return "";
+  try {
+    const dt = new Date(epochSeconds * 1000);
+    return dt.toLocaleString([], {
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch (_) {
+    return "";
+  }
+}
+
+function toggleCapturesFold() {
+  capturesFolded = !capturesFolded;
+  const body = document.getElementById("captured-images-body");
+  const chevron = document.getElementById("captures-chevron");
+  if (!body) return;
+  if (capturesFolded) {
+    body.classList.add("hidden");
+    if (chevron) chevron.style.transform = "rotate(180deg)";
+  } else {
+    body.classList.remove("hidden");
+    if (chevron) chevron.style.transform = "rotate(0deg)";
+  }
+}
+
+function getFilteredCaptures() {
+  if (!selectedCaptureTagFilter) return capturedImagesList;
+  return capturedImagesList.filter(
+    (item) => Array.isArray(item.tags) && item.tags.includes(selectedCaptureTagFilter)
+  );
+}
+
+function setCaptureTagFilter(tag) {
+  selectedCaptureTagFilter = tag || null;
+  renderCapturedImagesGrid();
+}
+
+async function loadCapturedImages(silent = false) {
+  const folderBadge = document.getElementById("captures-folder-badge");
+  const countBadge = document.getElementById("captures-count-badge");
+  const refreshIcon = document.getElementById("captures-refresh-icon");
+
+  if (!silent && refreshIcon) {
+    refreshIcon.classList.add("animate-spin");
+  }
+
+  try {
+    const res = await fetch("/api/captures/local", { cache: "no-store" });
+    if (!res.ok) {
+      const grid = document.getElementById("captures-grid");
+      if (grid && (!silent || lastCapturesFingerprint === "")) {
+        const msg =
+          res.status === 404
+            ? "New backend API routes detected — please restart the OpenFlexure UI server in your terminal to activate the Captured Images browser."
+            : `Unable to load captured images (HTTP ${res.status}).`;
+        grid.innerHTML = `
+          <div class="col-span-full py-5 px-4 text-center rounded-xl bg-amber-950/40 border border-amber-700/50 text-xs text-amber-200 leading-relaxed">
+            ${escapeHtml(msg)}
+          </div>
+        `;
+      }
+      return;
+    }
+    const data = await res.json();
+
+    const folderText = data.folder || "captures";
+    if (folderBadge) {
+      folderBadge.textContent = folderText;
+      folderBadge.title = data.folder_resolved || folderText;
+    }
+
+    const total = Number(data.count || 0);
+    if (countBadge) {
+      countBadge.textContent = `${total} image${total === 1 ? "" : "s"}`;
+    }
+
+    const fingerprint = JSON.stringify({
+      folder: data.folder_resolved,
+      items: (data.captures || []).map((c) => [c.path, c.modified_at, c.tags]),
+    });
+
+    if (silent && fingerprint === lastCapturesFingerprint) {
+      return;
+    }
+
+    lastCapturesFingerprint = fingerprint;
+    capturedImagesList = Array.isArray(data.captures) ? data.captures : [];
+    allCaptureTags = Array.isArray(data.all_tags) ? data.all_tags : [];
+
+    if (selectedCaptureTagFilter && !allCaptureTags.includes(selectedCaptureTagFilter)) {
+      selectedCaptureTagFilter = null;
+    }
+
+    renderCapturedImagesGrid();
+  } catch (err) {
+    const grid = document.getElementById("captures-grid");
+    if (grid && lastCapturesFingerprint === "") {
+      grid.innerHTML = `
+        <div class="col-span-full py-5 px-4 text-center rounded-xl bg-rose-950/40 border border-rose-800/60 text-xs text-rose-300">
+          Failed to load captured images: ${escapeHtml(err.message)}
+        </div>
+      `;
+    }
+    if (!silent) {
+      console.error("Failed to load captured images:", err);
+    }
+  } finally {
+    if (!silent && refreshIcon) {
+      setTimeout(() => refreshIcon.classList.remove("animate-spin"), 250);
+    }
+  }
+}
+
+function renderCapturedImagesGrid() {
+  const grid = document.getElementById("captures-grid");
+  const filterBar = document.getElementById("captures-tag-filter-bar");
+  if (!grid) return;
+
+  // Render Tag Filter Pills if any tags exist
+  if (filterBar) {
+    if (allCaptureTags.length > 0) {
+      filterBar.classList.remove("hidden");
+      const allActive = !selectedCaptureTagFilter;
+      const pills = [
+        `<button type="button" onclick="setCaptureTagFilter(null)" class="px-2 py-0.5 rounded-full text-[10px] font-medium transition border ${
+          allActive
+            ? "bg-teal-500/20 border-teal-500/50 text-teal-300"
+            : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+        }">All (${capturedImagesList.length})</button>`,
+        ...allCaptureTags.map((tag) => {
+          const isActive = selectedCaptureTagFilter === tag;
+          const encodedTag = JSON.stringify(tag).replace(/"/g, "&quot;");
+          return `<button type="button" onclick="setCaptureTagFilter(${encodedTag})" class="px-2 py-0.5 rounded-full text-[10px] font-mono transition border ${
+            isActive
+              ? "bg-teal-500/20 border-teal-500/50 text-teal-300"
+              : "bg-slate-950 border-slate-800 text-slate-400 hover:text-teal-300"
+          }">#${escapeHtml(tag)}</button>`;
+        }),
+      ];
+      filterBar.innerHTML = `<span class="text-[10px] text-slate-500 mr-1">Tags:</span>${pills.join("")}`;
+    } else {
+      filterBar.classList.add("hidden");
+      filterBar.innerHTML = "";
+    }
+  }
+
+  const visibleItems = getFilteredCaptures();
+  if (visibleItems.length === 0) {
+    const folderLabel = document.getElementById("captures-folder-badge")?.textContent || "captures";
+    grid.innerHTML = `
+      <div class="col-span-full py-6 px-4 text-center rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400">
+        No captured images ${selectedCaptureTagFilter ? `matching tag <strong>#${escapeHtml(selectedCaptureTagFilter)}</strong>` : `in <code class="text-teal-400 font-mono">${escapeHtml(folderLabel)}</code> yet`}.
+      </div>
+    `;
+    return;
+  }
+
+  grid.innerHTML = visibleItems
+    .map((item, idx) => {
+      const tags = Array.isArray(item.tags) ? item.tags : [];
+      const tagsHtml =
+        tags.length > 0
+          ? `<div class="flex flex-wrap gap-1 mt-1.5">
+              ${tags
+                .map(
+                  (t) =>
+                    `<span class="capture-tag-chip" title="Tag: ${escapeHtml(t)}">#${escapeHtml(t)}</span>`
+                )
+                .join("")}
+            </div>`
+          : `<div class="text-[10px] text-slate-500 italic mt-1">No tags</div>`;
+
+      const subfolderPill = item.subfolder
+        ? `<span class="px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-amber-300 border border-amber-500/30 truncate max-w-[85%]" title="Subfolder: ${escapeHtml(item.subfolder)}">📁 ${escapeHtml(item.subfolder)}</span>`
+        : "";
+
+      return `
+        <div
+          onclick="openCaptureLightbox(${idx})"
+          class="capture-thumb-card group cursor-pointer rounded-xl bg-slate-950 border border-slate-800 hover:border-teal-500/60 overflow-hidden flex flex-col transition shadow-sm"
+          title="Click to view full-resolution image (${escapeHtml(item.path)})"
+        >
+          <div class="relative aspect-video bg-black overflow-hidden">
+            <img
+              src="${escapeHtml(item.url)}"
+              alt="${escapeHtml(item.name)}"
+              loading="lazy"
+              class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+            />
+            <div class="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none">
+              ${subfolderPill || "<span></span>"}
+              <span class="p-1 rounded-md bg-black/70 text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity">
+                <i data-lucide="maximize-2" class="w-3 h-3 text-teal-300"></i>
+              </span>
+            </div>
+          </div>
+          <div class="p-2 flex-1 flex flex-col justify-between min-w-0">
+            <div>
+              <div class="text-[11px] font-mono font-semibold text-slate-200 truncate" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
+              <div class="text-[10px] text-slate-500 flex items-center justify-between mt-0.5">
+                <span>${escapeHtml(formatFileSize(item.size_bytes))}</span>
+                <span>${escapeHtml(formatCaptureTimestamp(item.modified_at))}</span>
+              </div>
+            </div>
+            ${tagsHtml}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  if (window.lucide) {
+    window.lucide.createIcons();
+  }
+}
+
+function openCaptureLightbox(filteredIndex) {
+  const visibleItems = getFilteredCaptures();
+  if (!visibleItems || filteredIndex < 0 || filteredIndex >= visibleItems.length) return;
+
+  activeLightboxIndex = filteredIndex;
+  const item = visibleItems[filteredIndex];
+
+  const modal = document.getElementById("capture-lightbox-modal");
+  const img = document.getElementById("lightbox-full-img");
+  const titleEl = document.getElementById("lightbox-title");
+  const metaEl = document.getElementById("lightbox-meta");
+  const dlLink = document.getElementById("lightbox-download-link");
+  const tagsContainer = document.getElementById("lightbox-tags-container");
+  const dimsEl = document.getElementById("lightbox-dimensions");
+  const prevBtn = document.getElementById("lightbox-prev-btn");
+  const nextBtn = document.getElementById("lightbox-next-btn");
+
+  if (!modal || !img) return;
+
+  if (titleEl) titleEl.textContent = item.name;
+  if (metaEl) {
+    const folderNote = item.subfolder ? `Folder: ${item.subfolder}  •  ` : "";
+    metaEl.textContent = `${folderNote}${formatFileSize(item.size_bytes)}  •  ${formatCaptureTimestamp(item.modified_at)}  •  ${filteredIndex + 1} of ${visibleItems.length}`;
+  }
+  if (dimsEl) dimsEl.textContent = "Loading full resolution...";
+  img.src = item.url;
+  img.alt = item.name;
+
+  if (dlLink) {
+    dlLink.href = item.url;
+    dlLink.setAttribute("download", item.name);
+  }
+
+  if (tagsContainer) {
+    const tags = Array.isArray(item.tags) ? item.tags : [];
+    if (tags.length > 0) {
+      tagsContainer.innerHTML =
+        `<span class="text-slate-400 font-medium mr-1">Attached Tags:</span>` +
+        tags.map((t) => `<span class="capture-tag-chip">#${escapeHtml(t)}</span>`).join("");
+    } else {
+      tagsContainer.innerHTML = `<span class="text-slate-500 italic">No tags attached to this capture</span>`;
+    }
+  }
+
+  if (prevBtn) prevBtn.disabled = filteredIndex <= 0;
+  if (nextBtn) nextBtn.disabled = filteredIndex >= visibleItems.length - 1;
+
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function onLightboxImageLoaded(imgEl) {
+  const dimsEl = document.getElementById("lightbox-dimensions");
+  if (dimsEl && imgEl && imgEl.naturalWidth) {
+    dimsEl.textContent = `Full Resolution: ${imgEl.naturalWidth} × ${imgEl.naturalHeight} px`;
+  }
+}
+
+function navigateCaptureLightbox(delta) {
+  const visibleItems = getFilteredCaptures();
+  const nextIdx = activeLightboxIndex + delta;
+  if (nextIdx >= 0 && nextIdx < visibleItems.length) {
+    openCaptureLightbox(nextIdx);
+  }
+}
+
+function closeCaptureLightbox() {
+  const modal = document.getElementById("capture-lightbox-modal");
+  const img = document.getElementById("lightbox-full-img");
+  if (modal) {
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+  }
+  if (img) {
+    img.src = "";
+  }
+  activeLightboxIndex = -1;
+}
+
+function onLightboxBackdropClick(e) {
+  if (e.target && e.target.id === "capture-lightbox-modal") {
+    closeCaptureLightbox();
+  }
 }

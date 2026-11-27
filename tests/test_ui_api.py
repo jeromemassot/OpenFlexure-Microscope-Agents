@@ -206,3 +206,146 @@ async def test_self_test_endpoints(ui_client):
     assert "score" in data
     assert "checks" in data
     assert len(data["checks"]) >= 5
+
+
+@pytest.mark.asyncio
+async def test_local_llm_settings_and_detection(ui_client, monkeypatch):
+    # Verify index page contains Local LLM Settings UI controls
+    idx = await ui_client.get("/")
+    assert idx.status_code == 200
+    assert "cfg-local-llm-url" in idx.text
+    assert "cfg-local-llm-model" in idx.text
+    assert "detect-local-llm-btn" in idx.text
+
+    # Save local LLM endpoint and default local model
+    save_resp = await ui_client.post(
+        "/api/env",
+        json={
+            "base_url": "http://127.0.0.1:5000",
+            "mock_mode": True,
+            "local_llm_base_url": "http://127.0.0.1:1234",
+            "local_llm_model": "medgemma-1.5-4b-it",
+            "default_gemini_model": "local/medgemma-1.5-4b-it",
+        },
+    )
+    assert save_resp.status_code == 200
+
+    env_resp = await ui_client.get("/api/env")
+    env_data = env_resp.json()
+    assert env_data["local_llm_base_url"] == "http://127.0.0.1:1234"
+    assert env_data["local_llm_model"] == "medgemma-1.5-4b-it"
+    assert env_data["default_gemini_model"] == "local/medgemma-1.5-4b-it"
+
+    # Mock detect_local_endpoint_models for deterministic unit testing
+    async def fake_detect(base_url: str = "http://127.0.0.1:1234", timeout: float = 5.0):
+        return {
+            "online": True,
+            "base_url": base_url,
+            "v1_url": f"{base_url}/v1",
+            "active_model": {
+                "id": "medgemma-1.5-4b-it",
+                "select_value": "local/medgemma-1.5-4b-it",
+                "display_name": "Medgemma 1.5 4B Instruct",
+                "loaded": True,
+                "vision": True,
+                "tool_use": False,
+            },
+            "models": [
+                {
+                    "id": "medgemma-1.5-4b-it",
+                    "select_value": "local/medgemma-1.5-4b-it",
+                    "display_name": "Medgemma 1.5 4B Instruct",
+                    "loaded": True,
+                    "vision": True,
+                    "tool_use": False,
+                }
+            ],
+            "message": "Connected",
+        }
+
+    import sys
+    monkeypatch.setattr(sys.modules["openflexure_agent.ui.app"], "detect_local_endpoint_models", fake_detect)
+
+    det_resp = await ui_client.post(
+        "/api/llm/detect-local",
+        json={"base_url": "http://127.0.0.1:1234"},
+    )
+    assert det_resp.status_code == 200
+    det_data = det_resp.json()
+    assert det_data["online"] is True
+    assert det_data["active_model"]["id"] == "medgemma-1.5-4b-it"
+    assert det_data["active_model"]["select_value"] == "local/medgemma-1.5-4b-it"
+
+    list_resp = await ui_client.get("/api/llm/local-models")
+    assert list_resp.status_code == 200
+    assert list_resp.json()["online"] is True
+
+
+@pytest.mark.asyncio
+async def test_captured_images_gallery_and_popup_file_endpoint(ui_client, tmp_path):
+    # Verify Captured Images browser sits right below Readiness Check in right sidebar + Lightbox modal exists
+    idx_resp = await ui_client.get("/")
+    assert idx_resp.status_code == 200
+    html = idx_resp.text
+    assert "captured-images-card" in html
+    assert "capture-lightbox-modal" in html
+    assert html.index("self-test-card") < html.index("captured-images-card")
+
+    gallery_dir = tmp_path / "gallery_captures"
+    await ui_client.post(
+        "/api/env",
+        json={
+            "base_url": "http://127.0.0.1:5000",
+            "mock_mode": True,
+            "default_capture_dir": str(gallery_dir),
+            "save_on_microscope": False,
+            "default_gemini_model": "gemini-4-hydrogen",
+        },
+    )
+
+    # Capture an image with multiple tags attached
+    cap_resp = await ui_client.post(
+        "/api/microscope/action",
+        json={
+            "action": "capture",
+            "params": {
+                "filename": "tagged_blood_smear",
+                "tags": ["blood-smear", "giemsa", "40x"],
+            },
+        },
+    )
+    assert cap_resp.status_code == 200
+    assert cap_resp.json()["status"] == "success"
+
+    # Capture a second image without tags
+    cap_resp_2 = await ui_client.post(
+        "/api/microscope/action",
+        json={
+            "action": "capture",
+            "params": {"filename": "untagged_overview"},
+        },
+    )
+    assert cap_resp_2.status_code == 200
+
+    # List local captures for thumbnail gallery
+    list_resp = await ui_client.get("/api/captures/local")
+    assert list_resp.status_code == 200
+    gallery = list_resp.json()
+    assert gallery["count"] == 2
+    assert set(gallery["all_tags"]) == {"blood-smear", "giemsa", "40x"}
+
+    items_by_name = {item["name"]: item for item in gallery["captures"]}
+    assert items_by_name["tagged_blood_smear.jpeg"]["tags"] == ["blood-smear", "giemsa", "40x"]
+    assert items_by_name["untagged_overview.jpeg"]["tags"] == []
+
+    # Fetch full-resolution image via popup endpoint
+    file_resp = await ui_client.get("/api/captures/file", params={"path": "tagged_blood_smear.jpeg"})
+    assert file_resp.status_code == 200
+    assert file_resp.headers["content-type"].startswith("image/jpeg")
+    assert len(file_resp.content) > 0
+
+    # Ensure path traversal is rejected
+    traversal_resp = await ui_client.get("/api/captures/file", params={"path": "../../.env"})
+    assert traversal_resp.status_code in (403, 404)
+
+

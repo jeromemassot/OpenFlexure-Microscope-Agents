@@ -11,6 +11,7 @@ try:
 except ImportError:
     from mcp.server.fastmcp import FastMCP as MCPServer
 
+from openflexure_agent.capture_catalog import normalize_tags, record_capture_metadata
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.client.models import CaptureResize
 from openflexure_agent.config import get_settings
@@ -99,7 +100,7 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         import time as _time
 
         keep_on_microscope = _should_save_on_microscope()
-        effective_tags = tags or ["agent-capture"]
+        effective_tags = normalize_tags(tags)
         base_name = (filename or f"capture_{int(_time.time())}").strip()
         cname = base_name if base_name.lower().endswith((".jpeg", ".jpg")) else f"{base_name}.jpeg"
 
@@ -111,6 +112,7 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             save_dir = _get_base_capture_dir(api_client)
             dest_file = save_dir / cname
             dest_file.write_bytes(img_bytes)
+            record_capture_metadata(save_dir, dest_file, tags=effective_tags, annotations=annotations)
             local_path = str(dest_file.resolve())
             return {
                 "status": "completed",
@@ -151,6 +153,8 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
                     save_dir = _get_base_capture_dir(api_client)
                     dest_file = save_dir / out_name
                     dest_file.write_bytes(img_bytes)
+                    out_tags = normalize_tags(output_meta.get("tags")) or effective_tags
+                    record_capture_metadata(save_dir, dest_file, tags=out_tags, annotations=annotations)
                     local_path = str(dest_file.resolve())
                 except Exception:
                     pass
@@ -348,6 +352,8 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
                 img_bytes = await api_client.captures.download(cid, cname, download_url=dl_link)
                 dest_file = scan_dir / cname
                 dest_file.write_bytes(img_bytes)
+                tile_tags = normalize_tags((cap_meta.tags if cap_meta and cap_meta.tags else None) or ["tile-scan", safe_folder])
+                record_capture_metadata(base_dir, dest_file, tags=tile_tags)
                 saved_files.append(str(dest_file.resolve()))
             except Exception:
                 pass

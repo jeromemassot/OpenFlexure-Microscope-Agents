@@ -113,11 +113,24 @@ class Settings(BaseSettings):
         description="Path to Google Cloud Service Account JSON key file",
     )
 
+    # --- Local LLM / LM Studio Configuration ---
+    local_llm_base_url: str = Field(
+        default="http://127.0.0.1:1234",
+        alias="LOCAL_LLM_BASE_URL",
+        description="Base URL of local LM Studio or OpenAI-compatible LLM server",
+    )
+
+    local_llm_model: Optional[str] = Field(
+        default=None,
+        alias="LOCAL_LLM_MODEL",
+        description="Detected or configured model ID served by the local LLM endpoint",
+    )
+
     # --- Model Selection ---
     default_gemini_model: str = Field(
         default="gemini-4-hydrogen",
         alias="DEFAULT_GEMINI_MODEL",
-        description="Default Gemini model (e.g. gemini-4-hydrogen, gemini-3.8-flash)",
+        description="Default LLM model (e.g. gemini-4-hydrogen, gemini-3.8-flash, or local/<model_id>)",
     )
 
     # --- Image Capture Storage ---
@@ -159,6 +172,10 @@ class Settings(BaseSettings):
             f"GOOGLE_CLOUD_LOCATION={self.google_cloud_location or 'global'}",
             f"GOOGLE_APPLICATION_CREDENTIALS={self.google_application_credentials or ''}",
             "",
+            "# --- Local LLM / LM Studio Endpoint ---",
+            f"LOCAL_LLM_BASE_URL={self.local_llm_base_url}",
+            f"LOCAL_LLM_MODEL={self.local_llm_model or ''}",
+            "",
             "# --- Default Model ---",
             f"DEFAULT_GEMINI_MODEL={self.default_gemini_model}",
             "",
@@ -188,6 +205,11 @@ class Settings(BaseSettings):
             os.environ["GOOGLE_CLOUD_LOCATION"] = self.google_cloud_location
         if self.google_application_credentials:
             os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = self.google_application_credentials
+        os.environ["LOCAL_LLM_BASE_URL"] = self.local_llm_base_url
+        if self.local_llm_model:
+            os.environ["LOCAL_LLM_MODEL"] = self.local_llm_model
+        elif "LOCAL_LLM_MODEL" in os.environ:
+            del os.environ["LOCAL_LLM_MODEL"]
         os.environ["DEFAULT_GEMINI_MODEL"] = self.default_gemini_model
 
         # Invalidate cache and update tracked .env mtime

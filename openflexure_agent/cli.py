@@ -58,7 +58,8 @@ def run_agent():
     """Interactive CLI runner for Google ADK OpenFlexure Agent."""
     parser = argparse.ArgumentParser(description="Run Google ADK OpenFlexure Agent")
     parser.add_argument("--mcp", action="store_true", help="Use MCP toolset instead of direct function tools")
-    parser.add_argument("--model", default="gemini-4-hydrogen", help="Gemini model name")
+    parser.add_argument("--model", default="gemini-4-hydrogen", help="Gemini or local model name (e.g. local/medgemma-1.5-4b-it)")
+    parser.add_argument("--local-url", default=None, help="Local OpenAI/LM Studio endpoint URL (default: http://127.0.0.1:1234)")
     parser.add_argument(
         "--role",
         default="operator",
@@ -72,8 +73,11 @@ def run_agent():
     settings = get_settings()
     if args.base_url:
         settings.base_url = args.base_url
+    if args.local_url:
+        settings.local_llm_base_url = args.local_url
 
-    if not settings.google_api_key and not os.environ.get("GOOGLE_API_KEY"):
+    from openflexure_agent.adk.local_llm import is_local_model
+    if not is_local_model(args.model) and not settings.google_api_key and not os.environ.get("GOOGLE_API_KEY"):
         print("WARNING: GOOGLE_API_KEY environment variable is not set. ADK requires Gemini credentials.", file=sys.stderr)
 
     from openflexure_agent.adk.agent import create_agent_by_role
@@ -100,15 +104,24 @@ def run_agent():
 
 def run_ui():
     """Launch the OpenFlexure Web UI Dashboard."""
+    from pathlib import Path
+
     parser = argparse.ArgumentParser(description="Run OpenFlexure Web UI Dashboard")
     parser.add_argument("--host", default="127.0.0.1", help="Host interface to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8080, help="Port to bind (default: 8080)")
+    parser.add_argument("--no-reload", action="store_true", help="Disable automatic reload on Python code changes")
     args = parser.parse_args()
 
-    from openflexure_agent.ui.app import app
+    pkg_dir = str(Path(__file__).resolve().parent)
     print(f"\n🔬 Starting OpenFlexure AI Dashboard at http://{args.host}:{args.port}")
     print("Open this URL in your web browser to configure .env, start MCP, and chat with the agent.\n")
-    uvicorn.run(app, host=args.host, port=args.port)
+    uvicorn.run(
+        "openflexure_agent.ui.app:app",
+        host=args.host,
+        port=args.port,
+        reload=not args.no_reload,
+        reload_dirs=[pkg_dir] if not args.no_reload else None,
+    )
 
 
 def main():

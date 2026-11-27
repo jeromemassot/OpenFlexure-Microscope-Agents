@@ -6,17 +6,25 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import httpx
+import mimetypes
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from openflexure_agent.capture_catalog import (
+    list_local_captures,
+    normalize_tags,
+    record_capture_metadata,
+    resolve_safe_capture_file,
+)
 from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.mcp.server import create_mcp_server
 from openflexure_agent.ui.mcp_manager import get_mcp_manager
 from openflexure_agent.adk.agent import create_agent_by_role, create_microscope_operator_agent
+from openflexure_agent.adk.local_llm import detect_local_endpoint_models, is_local_model
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -56,9 +64,15 @@ class EnvUpdateRequest(BaseModel):
     google_cloud_project: Optional[str] = None
     google_cloud_location: Optional[str] = Field(default="global")
     google_application_credentials: Optional[str] = None
+    local_llm_base_url: str = Field(default="http://127.0.0.1:1234")
+    local_llm_model: Optional[str] = None
     default_gemini_model: str = Field(default="gemini-4-hydrogen")
     default_capture_dir: str = Field(default="captures")
     save_on_microscope: bool = Field(default=False)
+
+
+class LocalLLMDetectRequest(BaseModel):
+    base_url: Optional[str] = None
 
 
 class CredentialVerifyRequest(BaseModel):
@@ -123,6 +137,8 @@ async def get_env_settings():
         "google_cloud_project": s.google_cloud_project or "",
         "google_cloud_location": s.google_cloud_location or "global",
         "google_application_credentials": s.google_application_credentials or "",
+        "local_llm_base_url": s.local_llm_base_url,
+        "local_llm_model": s.local_llm_model or "",
         "default_gemini_model": normalize_gemini_model(s.default_gemini_model),
     }
 
@@ -142,6 +158,8 @@ async def update_env_settings(req: EnvUpdateRequest):
         GOOGLE_CLOUD_PROJECT=req.google_cloud_project if req.google_cloud_project else None,
         GOOGLE_CLOUD_LOCATION=req.google_cloud_location or "global",
         GOOGLE_APPLICATION_CREDENTIALS=req.google_application_credentials if req.google_application_credentials else None,
+        LOCAL_LLM_BASE_URL=(req.local_llm_base_url or "http://127.0.0.1:1234").strip(),
+        LOCAL_LLM_MODEL=req.local_llm_model.strip() if (req.local_llm_model and req.local_llm_model.strip()) else None,
         DEFAULT_GEMINI_MODEL=normalize_gemini_model(req.default_gemini_model),
     )
     s.save_to_env_file()
@@ -225,6 +243,26 @@ async def verify_credentials(req: Optional[CredentialVerifyRequest] = None):
             "error": str(e),
             "message": f"Verification failed: {str(e)}",
         }
+
+
+@app.get("/api/llm/local-models")
+async def get_local_llm_models(base_url: Optional[str] = None):
+    """Auto-detect models served by the configured (or specified) local OpenAI/LM Studio endpoint."""
+    settings = get_settings()
+    target_url = (base_url or settings.local_llm_base_url or "http://127.0.0.1:1234").strip()
+    return await detect_local_endpoint_models(base_url=target_url)
+
+
+@app.post("/api/llm/detect-local")
+async def detect_local_llm_endpoint(req: Optional[LocalLLMDetectRequest] = None):
+    """Probe a local OpenAI-compatible / LM Studio endpoint URL and return its loaded and available models."""
+    settings = get_settings()
+    target_url = (
+        (req.base_url if (req and req.base_url and req.base_url.strip()) else None)
+        or settings.local_llm_base_url
+        or "http://127.0.0.1:1234"
+    ).strip()
+    return await detect_local_endpoint_models(base_url=target_url)
 
 
 # --- 2. MCP Server Management Endpoints ---
@@ -458,6 +496,8 @@ async def execute_quick_action(req: MicroscopeActionRequest):
             }
         elif req.action == "capture":
             fname = req.params.get("filename", f"manual_{int(time.time())}")
+            manual_tags = normalize_tags(req.params.get("tags"))
+            manual_annotations = req.params.get("annotations") if isinstance(req.params.get("annotations"), dict) else {}
             keep_on_microscope = bool(client.settings.save_on_microscope)
             cname = fname if fname.lower().endswith((".jpeg", ".jpg")) else f"{fname}.jpeg"
 
@@ -467,6 +507,7 @@ async def execute_quick_action(req: MicroscopeActionRequest):
                 save_dir.mkdir(parents=True, exist_ok=True)
                 dest_file = save_dir / cname
                 dest_file.write_bytes(img_bytes)
+                record_capture_metadata(save_dir, dest_file, tags=manual_tags, annotations=manual_annotations)
                 local_path = str(dest_file.resolve())
                 return {
                     "status": "success",
@@ -474,8 +515,10 @@ async def execute_quick_action(req: MicroscopeActionRequest):
                     "output": {
                         "name": cname,
                         "format": "jpeg",
+                        "tags": manual_tags,
                         "local_path": local_path,
                     },
+                    "tags": manual_tags,
                     "local_path": local_path,
                     "saved_locally": True,
                     "saved_on_microscope": False,
@@ -484,6 +527,8 @@ async def execute_quick_action(req: MicroscopeActionRequest):
             stem = fname[:-5] if fname.lower().endswith(".jpeg") else (fname[:-4] if fname.lower().endswith(".jpg") else fname)
             res = await client.camera.capture(
                 filename=stem,
+                tags=manual_tags,
+                annotations=manual_annotations,
                 temporary=False,
                 wait=True,
             )
@@ -506,6 +551,8 @@ async def execute_quick_action(req: MicroscopeActionRequest):
                         save_dir.mkdir(parents=True, exist_ok=True)
                         dest_file = save_dir / out_name
                         dest_file.write_bytes(img_bytes)
+                        out_tags = normalize_tags(output_meta.get("tags")) or manual_tags
+                        record_capture_metadata(save_dir, dest_file, tags=out_tags, annotations=manual_annotations)
                         local_path = str(dest_file.resolve())
                     except Exception:
                         pass
@@ -557,15 +604,44 @@ async def run_self_test():
         await client.aclose()
 
 
+@app.get("/api/captures/local")
+async def get_local_captures():
+    """List captured images stored in the user's configured capture folder with their attached tags."""
+    settings = get_settings()
+    base_dir = Path(settings.default_capture_dir or "captures").expanduser()
+    return list_local_captures(base_dir=base_dir)
+
+
+@app.get("/api/captures/file")
+async def get_local_capture_file(path: str):
+    """Serve a full-resolution captured image file from the user's configured capture folder."""
+    settings = get_settings()
+    base_dir = Path(settings.default_capture_dir or "captures").expanduser()
+    try:
+        target_file = resolve_safe_capture_file(rel_path=path, base_dir=base_dir)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+    guessed_mime, _ = mimetypes.guess_type(target_file.name)
+    return FileResponse(
+        path=str(target_file),
+        media_type=guessed_mime or "image/jpeg",
+        filename=target_file.name,
+    )
+
+
 # --- 4. Google ADK Agent Console ---
 
 @app.post("/api/agent/chat")
 async def chat_with_agent(req: AgentChatRequest):
-    """Execute an agent turn with the selected Gemini model, automatically routing to specialist sub-agents."""
+    """Execute an agent turn with the selected Gemini or local LLM model, automatically routing to specialist sub-agents."""
     settings = get_settings()
     model_name = normalize_gemini_model(req.model or settings.default_gemini_model)
+    using_local = is_local_model(model_name)
 
-    # Check credentials
+    # Check Google credentials only when using a cloud Gemini model
     has_credentials = bool(
         settings.google_api_key
         or settings.google_genai_use_vertexai
@@ -573,12 +649,12 @@ async def chat_with_agent(req: AgentChatRequest):
         or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
     )
 
-    if not has_credentials:
+    if not using_local and not has_credentials:
         return {
             "response": (
                 "⚠️ **No Google Gemini Credentials Configured**\n\n"
                 "Please configure your **Google AI Studio API Key** or **Vertex AI Project Parameters** "
-                "in the **Settings & .env Setup** tab above before running live agent instructions."
+                "in the **Settings & .env Setup** tab above, or select a **Local Endpoint Model** from **Model Selection**."
             ),
             "tool_calls": [],
             "model_used": model_name,
@@ -586,7 +662,11 @@ async def chat_with_agent(req: AgentChatRequest):
         }
 
     session_id = req.session_id or "default_session"
-    runner_key = f"{model_name}_{'mcp' if req.use_mcp else 'direct'}"
+    runner_key = (
+        f"{model_name}_{settings.local_llm_base_url}_{'mcp' if req.use_mcp else 'direct'}"
+        if using_local
+        else f"{model_name}_{'mcp' if req.use_mcp else 'direct'}"
+    )
 
     try:
         # Get or create root orchestrator runner (with medical_assistant and scanner_specialist sub_agents)
@@ -715,4 +795,5 @@ async def serve_index():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8080)
+    pkg_dir = str(Path(__file__).resolve().parent.parent)
+    uvicorn.run("openflexure_agent.ui.app:app", host="127.0.0.1", port=8080, reload=True, reload_dirs=[pkg_dir])
