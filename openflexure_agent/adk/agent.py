@@ -79,7 +79,8 @@ Your core missions are:
 Operational Rules:
 - You HAVE direct multimodal vision access to the live microscope stream. Whenever you invoke `inspect_microscope_field`, `get_live_snapshot`, or `capture_image` (or when a frame is attached to the user's message), the system automatically attaches the actual JPEG image frame (`image/jpeg`) directly into your visual context as an inline image part so you can visually examine the pixels, cells, and staining directly.
 - Never claim that you only receive metadata or cannot see the image pixels when a frame has been attached (`visual_attached: true`); examine the attached microscope image directly.
-- When asked to examine, describe, identify structures, or classify the current specimen, invoke `inspect_microscope_field` (or examine the already attached live frame) and check focal sharpness.
+- **Fresh Live Stream Rule**: Always base your visual description, stage coordinates, focal sharpness, structure identification, and tissue classification strictly on the **current turn's** attached live microscope frame and telemetry. Never reuse or repeat specimen findings, coordinates, or sharpness scores from earlier messages in the conversation, and never invent or hallucinate an image if the microscope camera is offline.
+- When asked to examine, describe, identify structures, or classify the current specimen, invoke `inspect_microscope_field` unless a fresh live stream frame is already attached to the current turn.
 - If focal sharpness is low, run or recommend autofocus (`run_fast_autofocus` or `inspect_microscope_field(run_autofocus_first=True)`) or small stage adjustments (`move_stage`) so cellular boundaries are crisp before finalizing your structural identification.
 - Structure your medical & histological assessment clearly with headings:
   1. **Microscopic Field Description** (coordinates, focus quality, general appearance)
@@ -161,20 +162,36 @@ def _extract_image_from_tool_response(resp_dict: Dict[str, Any]) -> Optional[tup
 
 
 def _inject_microscope_vision_callback(callback_context: Any, llm_request: Any) -> Optional[Any]:
-    """ADK before_model_callback that attaches live microscope JPEG frames as multimodal inline_data parts.
+    """ADK before_model_callback that attaches fresh microscope JPEG frames as multimodal inline_data parts.
 
-    Only attaches an inline image part to the MOST RECENT function_response turn (so historical turns
-    do not re-attach heavy image payloads repeatedly) and strips any legacy `_inline_image_b64` keys
-    across all turns.
+    Rules to prevent stale or hallucinated image analysis:
+    1. Strips `inline_data` from all previous user turns so prior captures/inspections never bleed into new turns.
+    2. Never loads leftover cached files (such as old `medical_inspection_fov.jpeg`) from disk unless explicitly
+       returned by a `function_response` in the active step (`contents[-1]`).
+    3. If a tool call in the active step (`contents[-1]`) returns a fresh image, attaches it and removes any
+       earlier pre-tool `inline_data` from the current turn so only the single newest live frame is visible.
     """
     if not llm_request or not getattr(llm_request, "contents", None):
         return None
 
     total_contents = len(llm_request.contents)
+
+    # Identify the start index of the current user chat turn (the most recent user text message, not a function_response)
+    current_turn_start_idx = 0
+    for idx in range(total_contents - 1, -1, -1):
+        c = llm_request.contents[idx]
+        parts = c.parts or []
+        has_user_text = any(getattr(p, "text", None) for p in parts)
+        has_fn_resp = any(getattr(p, "function_response", None) for p in parts)
+        if c.role == "user" and has_user_text and not has_fn_resp:
+            current_turn_start_idx = idx
+            break
+
+    injected_on_last_step = False
     for idx, content in enumerate(llm_request.contents):
         if not content.parts:
             continue
-        is_latest_turn = idx >= total_contents - 2
+        is_last_step = idx == total_contents - 1
         new_visual_parts: List[types.Part] = []
         already_has_inline_image = any(
             getattr(p, "inline_data", None) is not None for p in content.parts
@@ -182,38 +199,29 @@ def _inject_microscope_vision_callback(callback_context: Any, llm_request: Any) 
         for part in content.parts:
             fn_resp = getattr(part, "function_response", None)
             if fn_resp and isinstance(getattr(fn_resp, "response", None), dict):
+                # Always run extraction so any legacy _inline_image_b64 keys are stripped,
+                # but only attach binary inline_data on the active latest step.
                 extracted = _extract_image_from_tool_response(fn_resp.response)
-                if extracted and is_latest_turn and not already_has_inline_image:
+                if extracted and is_last_step and not already_has_inline_image:
                     img_bytes, mime_type = extracted
                     new_visual_parts.append(
                         types.Part.from_bytes(data=img_bytes, mime_type=mime_type)
                     )
         if new_visual_parts:
             content.parts.extend(new_visual_parts)
+            injected_on_last_step = True
 
-    # If the medical_assistant is currently active and no live microscope image is in the latest
-    # turn yet (e.g. right after transfer_to_agent('medical_assistant')), attach the latest live snapshot
-    # if available on disk so it can immediately see the viewport.
-    agent_name = getattr(callback_context, "agent_name", None)
-    if agent_name == "medical_assistant" and llm_request.contents:
-        last_content = llm_request.contents[-1]
-        has_any_image = any(
-            getattr(p, "inline_data", None) is not None
-            for c in llm_request.contents[-2:]
-            for p in (c.parts or [])
+    # Strip stale inline_data from all previous turns (and from earlier steps in the current turn if a newer tool image arrived)
+    for idx, content in enumerate(llm_request.contents):
+        if not content.parts:
+            continue
+        should_strip = (idx < current_turn_start_idx) or (
+            injected_on_last_step and idx < total_contents - 1
         )
-        if not has_any_image and last_content.parts is not None:
-            cfg = get_settings()
-            snap_file = Path(cfg.default_capture_dir).expanduser() / "live_stream_snapshot.jpeg"
-            fov_file = Path(cfg.default_capture_dir).expanduser() / "medical_inspection_fov.jpeg"
-            candidate = fov_file if fov_file.exists() else (snap_file if snap_file.exists() else None)
-            if candidate is not None:
-                try:
-                    last_content.parts.append(
-                        types.Part.from_bytes(data=candidate.read_bytes(), mime_type="image/jpeg")
-                    )
-                except Exception:
-                    pass
+        if should_strip:
+            filtered = [p for p in content.parts if getattr(p, "inline_data", None) is None]
+            if filtered:
+                content.parts = filtered
 
     return None
 

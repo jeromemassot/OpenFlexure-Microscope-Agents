@@ -98,6 +98,12 @@ async def test_direct_tools_execution(mock_client):
     assert req.contents[0].parts[1].inline_data is not None
     assert req.contents[0].parts[1].inline_data.mime_type == "image/jpeg"
 
+    # Verify historical turn inline_data is stripped when a new user turn begins (prevents re-analyzing stale captures)
+    turn2_user = types.Content(role="user", parts=[types.Part.from_text(text="What do you see on the new slide?")])
+    req_turn2 = DummyLlmRequest(contents=[req.contents[0], turn2_user])
+    _inject_microscope_vision_callback(None, req_turn2)
+    assert all(getattr(p, "inline_data", None) is None for p in req_turn2.contents[0].parts)
+
 
 def test_adk_agent_instantiation(mock_client):
     # Root orchestrator agent with direct tools and sub_agents (Gemini 4 Hydrogen)
@@ -283,7 +289,41 @@ def test_local_llm_agent_and_parsing(mock_client):
     assert cleaned_histology.startswith("### 1. Microscopic Field Description")
     assert cleaned_histology.endswith("do not constitute a definitive clinical diagnosis.*")
 
-    # Consecutive role merging for strict Jinja templates
+    # Verify LocalOpenAILlm._build_openai_messages only sends image_url from the latest image turn
+    from google.adk.models.llm_request import LlmRequest
+    from google.genai import types as _types
+
+    llm_req = LlmRequest(
+        model="medgemma-1.5-4b-it",
+        contents=[
+            _types.Content(
+                role="user",
+                parts=[
+                    _types.Part.from_text(text="Old turn"),
+                    _types.Part.from_bytes(data=b"\xff\xd8old_image\xff\xd9", mime_type="image/jpeg"),
+                ],
+            ),
+            _types.Content(role="model", parts=[_types.Part.from_text(text="Old response")]),
+            _types.Content(
+                role="user",
+                parts=[
+                    _types.Part.from_text(text="Current live stream turn"),
+                    _types.Part.from_bytes(data=b"\xff\xd8new_live_image\xff\xd9", mime_type="image/jpeg"),
+                ],
+            ),
+        ],
+    )
+    oai_msgs = local_agent.model._build_openai_messages(llm_req, use_prompt_tools=True, tool_prompt_suffix="")
+    image_urls = [
+        item["image_url"]["url"]
+        for m in oai_msgs
+        if isinstance(m.get("content"), list)
+        for item in m["content"]
+        if isinstance(item, dict) and item.get("type") == "image_url"
+    ]
+    assert len(image_urls) == 1
+    import base64 as _b64
+    assert _b64.b64encode(b"\xff\xd8new_live_image\xff\xd9").decode("ascii") in image_urls[0]
     merged = _merge_consecutive_roles([
         {"role": "system", "content": "Sys"},
         {"role": "user", "content": "Part 1"},

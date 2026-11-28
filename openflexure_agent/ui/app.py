@@ -647,6 +647,55 @@ async def get_local_capture_file(path: str):
 
 # --- 4. Google ADK Agent Console ---
 
+_VISUAL_PROMPT_KEYWORDS = (
+    "inspect",
+    "describe",
+    "see",
+    "look",
+    "view",
+    "field",
+    "fov",
+    "stream",
+    "snapshot",
+    "frame",
+    "classify",
+    "classification",
+    "identify",
+    "structure",
+    "tissue",
+    "cell",
+    "histolog",
+    "patholog",
+    "morpholog",
+    "stain",
+    "smear",
+    "sample",
+    "specimen",
+    "slide",
+    "observe",
+    "examine",
+    "analyz",
+    "analys",
+    "image",
+    "picture",
+    "photo",
+    "what is",
+    "what's",
+    "what are",
+    "visible",
+    "nucle",
+    "focus",
+    "sharp",
+    "blur",
+)
+
+
+def _needs_live_microscope_frame(message: str) -> bool:
+    """Return True when a user prompt asks to visually inspect, describe, or analyze the microscope stream."""
+    lowered = (message or "").lower()
+    return any(kw in lowered for kw in _VISUAL_PROMPT_KEYWORDS)
+
+
 @app.post("/api/agent/chat")
 async def chat_with_agent(req: AgentChatRequest):
     """Execute an agent turn with the selected Gemini or local LLM model, automatically routing to specialist sub-agents."""
@@ -707,14 +756,74 @@ async def chat_with_agent(req: AgentChatRequest):
                 app_name="openflexure_ui", user_id="user", session_id=session_id
             )
 
-        # Run turn
+        # Build user turn; when using a local LLM on a visual/specimen prompt, pull a fresh frame
+        # directly from the live microscope stream right now so non-tool-trained VLMs (e.g. MedGemma 1.5)
+        # always analyze the live camera feed rather than a previous capture or hallucinated image.
+        user_parts: List[types.Part] = [types.Part.from_text(text=req.message)]
+        tool_calls = []
+
+        if using_local and _needs_live_microscope_frame(req.message):
+            live_client = get_client()
+            try:
+                live_jpeg = await live_client.camera.get_snapshot()
+                try:
+                    pos = await live_client.stage.get_position()
+                    pos_dict = {"x": pos.x, "y": pos.y, "z": pos.z}
+                except Exception:
+                    pos_dict = None
+                try:
+                    sharp_res = await live_client.autofocus.measure_sharpness()
+                    sharp_val = sharp_res.get("sharpness")
+                except Exception:
+                    sharp_val = None
+
+                telemetry_bits = []
+                if pos_dict is not None:
+                    telemetry_bits.append(
+                        f"Stage Coordinates: X={pos_dict['x']}, Y={pos_dict['y']}, Z={pos_dict['z']} microsteps"
+                    )
+                if sharp_val is not None:
+                    telemetry_bits.append(f"Sharpness Score: {sharp_val}")
+                telemetry_note = " | ".join(telemetry_bits) if telemetry_bits else "Live camera stream active"
+
+                user_parts.append(
+                    types.Part.from_text(
+                        text=(
+                            f"\n\n[Live Microscope Stream Frame Acquired Now — {telemetry_note}. "
+                            "Analyze ONLY this newly attached live microscope image and telemetry.]"
+                        )
+                    )
+                )
+                user_parts.append(types.Part.from_bytes(data=live_jpeg, mime_type="image/jpeg"))
+                tool_calls.append({
+                    "type": "response",
+                    "name": "live_microscope_stream",
+                    "response": {
+                        "status": "acquired_live_frame",
+                        "size_bytes": len(live_jpeg),
+                        "position": pos_dict,
+                        "sharpness": sharp_val,
+                    },
+                })
+            except Exception as stream_err:
+                user_parts.append(
+                    types.Part.from_text(
+                        text=(
+                            f"\n\n[Live Microscope Stream Offline ({stream_err}): No live microscope image could be "
+                            "acquired right now. Inform the user that the microscope stream is unreachable and do NOT "
+                            "hallucinate or reuse any previous image.]"
+                        )
+                    )
+                )
+            finally:
+                await live_client.aclose()
+
         content = types.Content(
             role="user",
-            parts=[types.Part.from_text(text=req.message)],
+            parts=user_parts,
         )
 
         full_response = []
-        tool_calls = []
         active_author = "microscope_operator"
 
         def _sanitize_tool_payload(payload: Any) -> Any:

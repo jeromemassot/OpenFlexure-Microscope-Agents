@@ -150,7 +150,11 @@ class OpenFlexureClient:
             resp = await self.http.get(
                 path,
                 params=params,
-                headers={"Accept": "image/jpeg, application/octet-stream, */*"},
+                headers={
+                    "Accept": "image/jpeg, application/octet-stream, */*",
+                    "Cache-Control": "no-cache, no-store, must-revalidate",
+                    "Pragma": "no-cache",
+                },
             )
             resp.raise_for_status()
             return resp.content

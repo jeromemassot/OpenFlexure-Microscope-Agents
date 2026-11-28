@@ -167,10 +167,15 @@ class CameraClient:
         return await self.get_snapshot()
 
     async def get_snapshot(self) -> bytes:
-        """Acquire a live JPEG image snapshot from the camera stream (with MJPEG stream fallback)."""
+        """Acquire a fresh live JPEG image snapshot from the camera stream (with MJPEG stream fallback)."""
+        import time as _time
+
         try:
-            data = await self._client.get_raw("/api/v2/streams/snapshot")
-            if data:
+            data = await self._client.get_raw(
+                "/api/v2/streams/snapshot",
+                params={"_t": str(_time.time_ns())},
+            )
+            if data and data.startswith(b"\xff\xd8"):
                 return data
         except Exception:
             pass

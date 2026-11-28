@@ -442,15 +442,30 @@ class LocalOpenAILlm(BaseLlm):
         if llm_request.config and isinstance(llm_request.config.system_instruction, str):
             sys_inst = llm_request.config.system_instruction.strip()
 
+        vision_guard = (
+            "\n\nCRITICAL LIVE VISION RULE:\n"
+            "- When an image is attached in the current message, examine ONLY that newly attached live microscope image "
+            "and use ONLY the current stage coordinates and sharpness provided with it.\n"
+            "- Completely ignore any specimen descriptions, classifications, or coordinates from earlier turns in the conversation.\n"
+            "- If NO image is attached and the microscope stream is reported offline, NEVER invent or hallucinate microscopic structures."
+        )
+
         if use_prompt_tools and tool_prompt_suffix:
-            sys_inst = f"{sys_inst}\n{tool_prompt_suffix}".strip()
+            sys_inst = f"{sys_inst}\n{tool_prompt_suffix}{vision_guard}".strip()
         elif sys_inst:
-            sys_inst = f"{sys_inst}\n\nProvide your answer directly in clear Markdown without raw internal 'thought' preambles."
+            sys_inst = f"{sys_inst}{vision_guard}\n\nProvide your answer directly in clear Markdown without raw internal 'thought' preambles."
 
         if sys_inst:
             messages.append({"role": "system", "content": sys_inst})
 
-        for content in llm_request.contents or []:
+        # Identify the single most recent content entry containing inline_data so older frames are never sent
+        contents_list = list(llm_request.contents or [])
+        latest_image_idx = -1
+        for idx, c in enumerate(contents_list):
+            if any(p.inline_data and p.inline_data.data for p in (c.parts or [])):
+                latest_image_idx = idx
+
+        for idx, content in enumerate(contents_list):
             role = "assistant" if content.role == "model" else "user"
             parts = content.parts or []
             if not parts:
@@ -459,7 +474,11 @@ class LocalOpenAILlm(BaseLlm):
             # Check for function calls or function responses
             fn_calls = [p.function_call for p in parts if p.function_call]
             fn_resps = [p.function_response for p in parts if p.function_response]
-            inline_blobs = [p.inline_data for p in parts if p.inline_data and p.inline_data.data]
+            inline_blobs = (
+                [p.inline_data for p in parts if p.inline_data and p.inline_data.data]
+                if idx == latest_image_idx
+                else []
+            )
             text_segments = [p.text for p in parts if p.text]
 
             if fn_calls:
