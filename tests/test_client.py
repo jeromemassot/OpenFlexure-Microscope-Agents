@@ -63,6 +63,13 @@ async def test_client_camera_and_captures(mock_client):
     img_data = await mock_client.captures.download(capture_id, "slide_01.jpeg")
     assert isinstance(img_data, bytes)
 
+    # Tags CRUD (get, add, delete_tags)
+    assert await mock_client.captures.get_tags(capture_id) == ["blood_smear"]
+    added_tags = await mock_client.captures.add_tags(capture_id, ["giemsa", "40x"])
+    assert set(added_tags) == {"blood_smear", "giemsa", "40x"}
+    remaining_tags = await mock_client.captures.delete_tags(capture_id, ["giemsa"])
+    assert set(remaining_tags) == {"blood_smear", "40x"}
+
     # Delete
     del_res = await mock_client.captures.delete(capture_id)
     assert del_res["status"] == "deleted"

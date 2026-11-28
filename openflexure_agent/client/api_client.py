@@ -194,10 +194,13 @@ class OpenFlexureClient:
         except httpx.RequestError as e:
             raise OpenFlexureAPIError(f"Connection error on PUT {path}: {str(e)}") from e
 
-    async def delete(self, path: str) -> Any:
+    async def delete(self, path: str, json: Optional[Any] = None) -> Any:
         """Execute async DELETE request."""
         try:
-            resp = await self.http.delete(path)
+            if json is not None:
+                resp = await self.http.request("DELETE", path, json=json)
+            else:
+                resp = await self.http.delete(path)
             resp.raise_for_status()
             if resp.content:
                 try:

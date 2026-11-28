@@ -141,11 +141,11 @@ cd OpenFlexure-Microscope-Agents
 python3 -m venv .venv
 source .venv/bin/activate
 
-# Install package with Google ADK (required for Web UI & agents) and test dependencies
-pip install -e ".[adk,dev]"
+# Install package (includes OpenFlexure client, MCP server, Google ADK agents & Web UI) and test dependencies
+pip install -e ".[dev]"
 ```
 
-*(If you only need the standalone Python HTTP client, Mock server, or MCP server without Google ADK or `pytest`, you can run `pip install -e .`.)*
+*(If you do not need `pytest` development dependencies, you can run `pip install -e .`.)*
 
 Copy the example environment file:
 ```bash

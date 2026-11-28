@@ -70,8 +70,4 @@ class CapturesClient:
 
     async def delete_tags(self, capture_id: str, tags: List[str]) -> List[str]:
         """Delete tags from an image capture."""
-        return await self._client.http.request(
-            "DELETE",
-            f"/api/v2/captures/{capture_id}/tags",
-            json=tags,
-        ).json()
+        return await self._client.delete(f"/api/v2/captures/{capture_id}/tags", json=tags)

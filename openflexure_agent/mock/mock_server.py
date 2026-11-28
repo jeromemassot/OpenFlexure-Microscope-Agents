@@ -241,6 +241,32 @@ def create_mock_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Capture not found")
         return Response(content=TEST_JPEG, media_type="image/jpeg")
 
+    @app.get("/api/v2/captures/{capture_id}/tags")
+    async def get_capture_tags(capture_id: str):
+        if capture_id not in state["captures"]:
+            raise HTTPException(status_code=404, detail="Capture not found")
+        return list(state["captures"][capture_id].get("tags", []))
+
+    @app.put("/api/v2/captures/{capture_id}/tags")
+    async def add_capture_tags(capture_id: str, tags: List[str]):
+        if capture_id not in state["captures"]:
+            raise HTTPException(status_code=404, detail="Capture not found")
+        existing = list(state["captures"][capture_id].get("tags", []))
+        for t in tags:
+            if t not in existing:
+                existing.append(t)
+        state["captures"][capture_id]["tags"] = existing
+        return existing
+
+    @app.delete("/api/v2/captures/{capture_id}/tags")
+    async def delete_capture_tags(capture_id: str, request: Request):
+        if capture_id not in state["captures"]:
+            raise HTTPException(status_code=404, detail="Capture not found")
+        to_remove = set(await request.json())
+        remaining = [t for t in state["captures"][capture_id].get("tags", []) if t not in to_remove]
+        state["captures"][capture_id]["tags"] = remaining
+        return remaining
+
     # --- Autofocus Extension ---
 
     @app.post("/api/v2/extensions/org.openflexure.autofocus/measure_sharpness")
