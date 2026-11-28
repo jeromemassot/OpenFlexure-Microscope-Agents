@@ -1,11 +1,12 @@
 """Configuration management for OpenFlexure Agent."""
 
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 load_dotenv()
@@ -35,6 +36,13 @@ def resolve_vertex_location(model: str, location: Optional[str]) -> str:
     if model.startswith("gemini-4") and loc not in VERTEX_GEMINI_4_LOCATIONS:
         return "global"
     return loc
+
+
+def _sanitize_env_value(value: Optional[str]) -> str:
+    """Strip CR, LF, and NUL characters to prevent .env newline/variable injection."""
+    if value is None:
+        return ""
+    return re.sub(r"[\r\n\x00]+", "", str(value)).strip()
 
 
 class Settings(BaseSettings):
@@ -146,43 +154,67 @@ class Settings(BaseSettings):
         description="Whether to also retain captured images on the local microscope hardware storage (SD card)",
     )
 
+    @field_validator(
+        "base_url",
+        "google_api_key",
+        "google_cloud_project",
+        "google_cloud_location",
+        "google_application_credentials",
+        "local_llm_base_url",
+        "local_llm_model",
+        "default_gemini_model",
+        "default_capture_dir",
+        mode="before",
+    )
+    @classmethod
+    def _strip_control_newlines(cls, v):
+        if isinstance(v, str):
+            cleaned = _sanitize_env_value(v)
+            return cleaned
+        return v
+
     def save_to_env_file(self, filepath: str = ".env") -> None:
-        """Write current settings to a formatted .env file and update os.environ."""
+        """Write current settings to a formatted .env file (mode 0600) and update os.environ."""
         lines = [
             "# OpenFlexure Microscope Agent Configuration",
             "# Generated via Web UI setup",
             "",
             "# --- OpenFlexure Microscope Hardware Connection ---",
-            f"OPENFLEXURE_BASE_URL={self.base_url}",
+            f"OPENFLEXURE_BASE_URL={_sanitize_env_value(self.base_url)}",
             f"OPENFLEXURE_TIMEOUT_SECONDS={self.timeout_seconds}",
             f"OPENFLEXURE_ACTION_TIMEOUT_SECONDS={self.action_timeout_seconds}",
             f"OPENFLEXURE_ACTION_POLL_INTERVAL_SECONDS={self.action_poll_interval_seconds}",
             f"OPENFLEXURE_MOCK_MODE={'true' if self.mock_mode else 'false'}",
             "",
             "# --- Image Capture Storage ---",
-            f"OPENFLEXURE_DEFAULT_CAPTURE_DIR={self.default_capture_dir}",
+            f"OPENFLEXURE_DEFAULT_CAPTURE_DIR={_sanitize_env_value(self.default_capture_dir) or 'captures'}",
             f"OPENFLEXURE_SAVE_ON_MICROSCOPE={'true' if self.save_on_microscope else 'false'}",
             "",
             "# --- Google AI Studio (Gemini Developer API) ---",
-            f"GOOGLE_API_KEY={self.google_api_key or ''}",
+            f"GOOGLE_API_KEY={_sanitize_env_value(self.google_api_key)}",
             "",
             "# --- Google Cloud Vertex AI ---",
             f"GOOGLE_GENAI_USE_VERTEXAI={'true' if self.google_genai_use_vertexai else 'false'}",
-            f"GOOGLE_CLOUD_PROJECT={self.google_cloud_project or ''}",
-            f"GOOGLE_CLOUD_LOCATION={self.google_cloud_location or 'global'}",
-            f"GOOGLE_APPLICATION_CREDENTIALS={self.google_application_credentials or ''}",
+            f"GOOGLE_CLOUD_PROJECT={_sanitize_env_value(self.google_cloud_project)}",
+            f"GOOGLE_CLOUD_LOCATION={_sanitize_env_value(self.google_cloud_location) or 'global'}",
+            f"GOOGLE_APPLICATION_CREDENTIALS={_sanitize_env_value(self.google_application_credentials)}",
             "",
             "# --- Local LLM / LM Studio Endpoint ---",
-            f"LOCAL_LLM_BASE_URL={self.local_llm_base_url}",
-            f"LOCAL_LLM_MODEL={self.local_llm_model or ''}",
+            f"LOCAL_LLM_BASE_URL={_sanitize_env_value(self.local_llm_base_url) or 'http://127.0.0.1:1234'}",
+            f"LOCAL_LLM_MODEL={_sanitize_env_value(self.local_llm_model)}",
             "",
             "# --- Default Model ---",
-            f"DEFAULT_GEMINI_MODEL={self.default_gemini_model}",
+            f"DEFAULT_GEMINI_MODEL={_sanitize_env_value(self.default_gemini_model) or 'gemini-4-hydrogen'}",
             "",
         ]
 
         with open(filepath, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
+
+        try:
+            os.chmod(filepath, 0o600)
+        except OSError:
+            pass
 
         # Apply to current process os.environ
         os.environ["OPENFLEXURE_BASE_URL"] = self.base_url

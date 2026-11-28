@@ -56,6 +56,52 @@ def normalize_tags(tags: Optional[Any]) -> List[str]:
     return cleaned
 
 
+def sanitize_capture_filename(
+    filename: Optional[str],
+    default_stem: Optional[str] = None,
+    default_ext: str = ".jpeg",
+) -> tuple[str, str]:
+    """Sanitize a user-, agent-, or server-supplied capture filename into `(safe_stem, safe_filename)`.
+
+    Strips directory components, Windows drive prefixes, `..` traversal sequences, leading dots,
+    and illegal/control characters so writes can never escape the target capture directory.
+    """
+    fallback_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", (default_stem or f"capture_{int(time.time())}").strip()).strip(". ")
+    if not fallback_stem:
+        fallback_stem = f"capture_{int(time.time())}"
+
+    raw = (filename or "").strip().replace("\\", "/")
+    # Strip Windows drive prefix if present (e.g. 'C:foo' -> 'foo') and take final path segment
+    if ":" in raw:
+        raw = raw.split(":")[-1]
+    basename = raw.split("/")[-1].strip()
+    if basename in ("", ".", ".."):
+        return fallback_stem, f"{fallback_stem}{default_ext}"
+
+    # Check if basename already carries a supported image extension
+    p = Path(basename)
+    ext = p.suffix.lower() if p.suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS else default_ext
+    raw_stem = basename[: -len(p.suffix)] if p.suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS else basename
+
+    clean_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw_stem)
+    clean_stem = re.sub(r"\.{2,}", "_", clean_stem).strip(". ")
+    if not clean_stem:
+        clean_stem = fallback_stem
+
+    return clean_stem, f"{clean_stem}{ext}"
+
+
+def safe_capture_dest_path(base_dir: Path, filename: Optional[str], default_stem: Optional[str] = None) -> tuple[str, str, Path]:
+    """Return `(safe_stem, safe_filename, resolved_dest_path)` guaranteed inside `base_dir`."""
+    resolved_base = base_dir.expanduser().resolve()
+    resolved_base.mkdir(parents=True, exist_ok=True)
+    stem, cname = sanitize_capture_filename(filename, default_stem=default_stem)
+    dest = (resolved_base / cname).resolve()
+    if not dest.is_relative_to(resolved_base):
+        raise PermissionError(f"Capture destination escapes capture directory: {filename}")
+    return stem, cname, dest
+
+
 def _load_metadata_index(base_dir: Path) -> Dict[str, Dict[str, Any]]:
     meta_file = base_dir / METADATA_FILENAME
     if not meta_file.is_file():

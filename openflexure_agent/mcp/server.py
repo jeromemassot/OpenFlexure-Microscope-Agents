@@ -11,7 +11,12 @@ try:
 except ImportError:
     from mcp.server.fastmcp import FastMCP as MCPServer
 
-from openflexure_agent.capture_catalog import normalize_tags, record_capture_metadata
+from openflexure_agent.capture_catalog import (
+    normalize_tags,
+    record_capture_metadata,
+    safe_capture_dest_path,
+    sanitize_capture_filename,
+)
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.client.models import CaptureResize
 from openflexure_agent.config import get_settings
@@ -101,16 +106,18 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
 
         keep_on_microscope = _should_save_on_microscope()
         effective_tags = normalize_tags(tags)
-        base_name = (filename or f"capture_{int(_time.time())}").strip()
-        cname = base_name if base_name.lower().endswith((".jpeg", ".jpg")) else f"{base_name}.jpeg"
+        save_dir = _get_base_capture_dir(api_client)
+        stem, cname, dest_file = safe_capture_dest_path(
+            save_dir,
+            filename,
+            default_stem=f"capture_{int(_time.time())}",
+        )
 
         if not keep_on_microscope:
             img_bytes = await api_client.camera.capture_to_memory(
                 bayer=bayer,
                 use_video_port=False,
             )
-            save_dir = _get_base_capture_dir(api_client)
-            dest_file = save_dir / cname
             dest_file.write_bytes(img_bytes)
             record_capture_metadata(save_dir, dest_file, tags=effective_tags, annotations=annotations)
             local_path = str(dest_file.resolve())
@@ -126,7 +133,6 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
                 "visual_attached": True,
             }
 
-        stem = base_name[:-5] if base_name.lower().endswith(".jpeg") else (base_name[:-4] if base_name.lower().endswith(".jpg") else base_name)
         action = await api_client.camera.capture(
             filename=stem,
             tags=effective_tags,
@@ -139,9 +145,11 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         output_meta = dict(action.output) if isinstance(action.output, dict) else action.output
         if isinstance(output_meta, dict):
             cid = output_meta.get("id")
-            out_name = output_meta.get("name") or cname
-            if not out_name.lower().endswith((".jpeg", ".jpg")):
-                out_name = f"{out_name}.jpeg"
+            _, out_name, out_dest = safe_capture_dest_path(
+                save_dir,
+                output_meta.get("name") or cname,
+                default_stem=stem,
+            )
             dl_link = None
             links = output_meta.get("links")
             if isinstance(links, dict):
@@ -150,12 +158,10 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             if cid:
                 try:
                     img_bytes = await api_client.captures.download(cid, out_name, download_url=dl_link)
-                    save_dir = _get_base_capture_dir(api_client)
-                    dest_file = save_dir / out_name
-                    dest_file.write_bytes(img_bytes)
+                    out_dest.write_bytes(img_bytes)
                     out_tags = normalize_tags(output_meta.get("tags")) or effective_tags
-                    record_capture_metadata(save_dir, dest_file, tags=out_tags, annotations=annotations)
-                    local_path = str(dest_file.resolve())
+                    record_capture_metadata(save_dir, out_dest, tags=out_tags, annotations=annotations)
+                    local_path = str(out_dest.resolve())
                 except Exception:
                     pass
 
@@ -314,13 +320,14 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         except Exception:
             pass
 
+        safe_prefix, _ = sanitize_capture_filename(filename, default_stem="scan")
         keep_on_microscope = _should_save_on_microscope()
         action = await api_client.scan.tile(
             grid=[grid_x, grid_y, grid_z],
             stride_size=[stride_x, stride_y, stride_z],
             autofocus_dz=autofocus_dz,
             fast_autofocus=fast_autofocus,
-            filename=filename,
+            filename=safe_prefix,
             temporary=not keep_on_microscope,
             wait=True,
         )
@@ -341,16 +348,18 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
         saved_files: List[str] = []
         for idx, cid in enumerate(capture_ids):
             cap_meta = all_caps_map.get(cid)
-            cname = (cap_meta.name if cap_meta and cap_meta.name else None) or f"{filename}_tile_{idx}.jpeg"
-            if not cname.lower().endswith((".jpeg", ".jpg")):
-                cname = f"{cname}.jpeg"
+            raw_tile_name = (cap_meta.name if cap_meta and cap_meta.name else None) or f"{safe_prefix}_tile_{idx}.jpeg"
+            _, cname, dest_file = safe_capture_dest_path(
+                scan_dir,
+                raw_tile_name,
+                default_stem=f"{safe_prefix}_tile_{idx}",
+            )
             dl_link = None
             if cap_meta and isinstance(cap_meta.links, dict):
                 dl_entry = cap_meta.links.get("download")
                 dl_link = dl_entry.get("href") if isinstance(dl_entry, dict) else dl_entry
             try:
                 img_bytes = await api_client.captures.download(cid, cname, download_url=dl_link)
-                dest_file = scan_dir / cname
                 dest_file.write_bytes(img_bytes)
                 tile_tags = normalize_tags((cap_meta.tags if cap_meta and cap_meta.tags else None) or ["tile-scan", safe_folder])
                 record_capture_metadata(base_dir, dest_file, tags=tile_tags)
@@ -481,10 +490,12 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             img_bytes = await api_client.camera.get_snapshot()
 
         save_dir = _get_base_capture_dir(api_client)
-        dest_name = (capture_meta.get("name") if capture_meta else None) or "medical_inspection_fov.jpeg"
-        if not dest_name.endswith(".jpeg") and not dest_name.endswith(".jpg"):
-            dest_name = f"{dest_name}.jpeg"
-        dest_file = save_dir / dest_name
+        raw_dest_name = (capture_meta.get("name") if capture_meta else None) or "medical_inspection_fov.jpeg"
+        _, _, dest_file = safe_capture_dest_path(
+            save_dir,
+            raw_dest_name,
+            default_stem="medical_inspection_fov",
+        )
         dest_file.write_bytes(img_bytes)
 
         return {

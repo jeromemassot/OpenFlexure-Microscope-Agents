@@ -18,6 +18,7 @@ from openflexure_agent.capture_catalog import (
     normalize_tags,
     record_capture_metadata,
     resolve_safe_capture_file,
+    safe_capture_dest_path,
 )
 from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
 from openflexure_agent.client.api_client import OpenFlexureClient
@@ -508,17 +509,19 @@ async def execute_quick_action(req: MicroscopeActionRequest):
                 "action_id": res.id,
             }
         elif req.action == "capture":
-            fname = req.params.get("filename", f"manual_{int(time.time())}")
+            raw_fname = req.params.get("filename")
             manual_tags = normalize_tags(req.params.get("tags"))
             manual_annotations = req.params.get("annotations") if isinstance(req.params.get("annotations"), dict) else {}
             keep_on_microscope = bool(client.settings.save_on_microscope)
-            cname = fname if fname.lower().endswith((".jpeg", ".jpg")) else f"{fname}.jpeg"
+            save_dir = Path(client.settings.default_capture_dir).expanduser()
+            stem, cname, dest_file = safe_capture_dest_path(
+                save_dir,
+                raw_fname,
+                default_stem=f"manual_{int(time.time())}",
+            )
 
             if not keep_on_microscope:
                 img_bytes = await client.camera.capture_to_memory(use_video_port=False)
-                save_dir = Path(client.settings.default_capture_dir).expanduser()
-                save_dir.mkdir(parents=True, exist_ok=True)
-                dest_file = save_dir / cname
                 dest_file.write_bytes(img_bytes)
                 record_capture_metadata(save_dir, dest_file, tags=manual_tags, annotations=manual_annotations)
                 local_path = str(dest_file.resolve())
@@ -537,7 +540,6 @@ async def execute_quick_action(req: MicroscopeActionRequest):
                     "saved_on_microscope": False,
                 }
 
-            stem = fname[:-5] if fname.lower().endswith(".jpeg") else (fname[:-4] if fname.lower().endswith(".jpg") else fname)
             res = await client.camera.capture(
                 filename=stem,
                 tags=manual_tags,
@@ -549,9 +551,11 @@ async def execute_quick_action(req: MicroscopeActionRequest):
             output_meta = dict(res.output) if isinstance(res.output, dict) else res.output
             if isinstance(output_meta, dict):
                 cid = output_meta.get("id")
-                out_name = output_meta.get("name") or cname
-                if not out_name.lower().endswith((".jpeg", ".jpg")):
-                    out_name = f"{out_name}.jpeg"
+                _, out_name, out_dest = safe_capture_dest_path(
+                    save_dir,
+                    output_meta.get("name") or cname,
+                    default_stem=stem,
+                )
                 dl_link = None
                 links = output_meta.get("links")
                 if isinstance(links, dict):
@@ -560,16 +564,13 @@ async def execute_quick_action(req: MicroscopeActionRequest):
                 if cid:
                     try:
                         img_bytes = await client.captures.download(cid, out_name, download_url=dl_link)
-                        save_dir = Path(client.settings.default_capture_dir).expanduser()
-                        save_dir.mkdir(parents=True, exist_ok=True)
-                        dest_file = save_dir / out_name
-                        dest_file.write_bytes(img_bytes)
+                        out_dest.write_bytes(img_bytes)
                         out_tags = normalize_tags(output_meta.get("tags")) or manual_tags
-                        record_capture_metadata(save_dir, dest_file, tags=out_tags, annotations=manual_annotations)
-                        local_path = str(dest_file.resolve())
+                        record_capture_metadata(save_dir, out_dest, tags=out_tags, annotations=manual_annotations)
+                        local_path = str(out_dest.resolve())
                     except Exception:
                         pass
-            msg = f"Capture '{fname}' completed"
+            msg = f"Capture '{cname}' completed"
             if local_path:
                 msg += f" and saved to {local_path}"
             return {

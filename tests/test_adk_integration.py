@@ -333,7 +333,7 @@ def test_local_llm_agent_and_parsing(mock_client):
     assert merged[1]["content"] == "Part 1\n\nPart 2"
 
 
-def test_capture_catalog_tags_and_path_safety(tmp_path):
+def test_capture_catalog_tags_and_path_safety(tmp_path, monkeypatch):
     import pytest as _pytest
     from openflexure_agent.capture_catalog import (
         list_local_captures,
@@ -368,5 +368,35 @@ def test_capture_catalog_tags_and_path_safety(tmp_path):
 
     with _pytest.raises(PermissionError):
         resolve_safe_capture_file("../outside.jpeg", base_dir=tmp_path)
+
+    # Write-side filename traversal sanitization (P1-2)
+    from openflexure_agent.capture_catalog import safe_capture_dest_path, sanitize_capture_filename
+    from openflexure_agent.config import Settings
+
+    assert sanitize_capture_filename("../../etc/evil", default_stem="fallback") == ("evil", "evil.jpeg")
+    assert sanitize_capture_filename("..\\..\\.env", default_stem="fallback") == ("env", "env.jpeg")
+    assert sanitize_capture_filename("../..", default_stem="fallback") == ("fallback", "fallback.jpeg")
+
+    _, safe_name, safe_dest = safe_capture_dest_path(tmp_path, "../../escape_attempt.jpg")
+    assert safe_name == "escape_attempt.jpg"
+    assert safe_dest.parent == tmp_path.resolve()
+
+    # .env newline injection sanitization (P1-2)
+    import os as _os
+    orig_env = _os.environ.copy()
+    try:
+        env_out = tmp_path / ".env.test"
+        injected_settings = Settings(
+            OPENFLEXURE_BASE_URL="http://127.0.0.1:5000\nINJECTED_EVIL_VAR=pwned\r\n",
+            GOOGLE_API_KEY="key123\nLD_PRELOAD=/tmp/evil.so",
+        )
+        injected_settings.save_to_env_file(filepath=str(env_out))
+        env_text = env_out.read_text(encoding="utf-8")
+        assert "\nINJECTED_EVIL_VAR=" not in env_text
+        assert "\nLD_PRELOAD=" not in env_text
+        assert "OPENFLEXURE_BASE_URL=http://127.0.0.1:5000INJECTED_EVIL_VAR=pwned" in env_text
+    finally:
+        _os.environ.clear()
+        _os.environ.update(orig_env)
 
 
