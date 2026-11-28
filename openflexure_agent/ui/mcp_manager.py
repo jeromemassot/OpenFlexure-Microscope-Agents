@@ -10,6 +10,9 @@ from typing import Any, Dict, List, Optional
 from openflexure_agent.config import get_settings
 
 
+ALLOWED_MCP_TRANSPORTS = ("stdio", "sse", "streamable-http")
+
+
 class MCPServerManager:
     """Manages the lifecycle of an OpenFlexure MCP server process."""
 
@@ -28,6 +31,30 @@ class MCPServerManager:
             return False
         return self._process.poll() is None
 
+    @staticmethod
+    def build_launch_command(transport: str = "sse", port: int = 8000) -> List[str]:
+        """Build a safe subprocess argv list without `python -c` string interpolation."""
+        normalized_transport = (transport or "sse").strip().lower()
+        if normalized_transport not in ALLOWED_MCP_TRANSPORTS:
+            raise ValueError(
+                f"Invalid MCP transport '{transport}'. Expected one of: {', '.join(ALLOWED_MCP_TRANSPORTS)}"
+            )
+        validated_port = int(port)
+        if not (1 <= validated_port <= 65535):
+            raise ValueError(f"Invalid MCP port '{port}'. Must be between 1 and 65535.")
+
+        cmd = [
+            sys.executable,
+            "-m",
+            "openflexure_agent.cli",
+            "mcp",
+            "--transport",
+            normalized_transport,
+        ]
+        if normalized_transport in ("sse", "streamable-http"):
+            cmd.extend(["--port", str(validated_port)])
+        return cmd
+
     def start(self, transport: str = "sse", port: int = 8000, mock_mode: Optional[bool] = None) -> Dict[str, Any]:
         """Start the MCP server process."""
         with self._lock:
@@ -39,34 +66,23 @@ class MCPServerManager:
                     "port": self._port,
                 }
 
-            self._logs.clear()
-            self._transport = transport
-            self._port = port
+            try:
+                cmd = self.build_launch_command(transport=transport, port=port)
+            except (ValueError, TypeError) as e:
+                return {"status": "error", "message": str(e)}
 
-            settings = get_settings()
+            normalized_transport = (transport or "sse").strip().lower()
+            validated_port = int(port)
+
+            self._logs.clear()
+            self._transport = normalized_transport
+            self._port = validated_port
+
             env = os.environ.copy()
             if mock_mode is not None:
                 env["OPENFLEXURE_MOCK_MODE"] = "true" if mock_mode else "false"
 
-            cmd = [
-                sys.executable,
-                "-m",
-                "openflexure_agent.mcp.server",
-            ]
-
-            # Pass transport and port args if running as CLI
-            if transport in ("sse", "streamable-http"):
-                # Using our cli arguments
-                cmd = [
-                    sys.executable,
-                    "-c",
-                    (
-                        f"from openflexure_agent.mcp.server import mcp_server; "
-                        f"mcp_server.run(transport='{transport}', port={port})"
-                    ),
-                ]
-
-            self._append_log(f"Starting MCP Server on transport={transport}, port={port}...")
+            self._append_log(f"Starting MCP Server on transport={normalized_transport}, port={validated_port}...")
 
             try:
                 self._process = subprocess.Popen(

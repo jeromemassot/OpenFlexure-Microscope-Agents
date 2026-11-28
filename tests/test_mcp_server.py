@@ -73,7 +73,32 @@ async def test_mcp_resources_and_prompts(mcp_server_instance):
 
     # Prompts
     prompts = await mcp_server_instance.list_prompts()
-    prompt_names = [p.name for p in prompts]
+    prompt_names = [p.name for t in [prompts] for p in t]
     assert "find_and_capture_sample" in prompt_names
     assert "grid_scan_area" in prompt_names
     assert "classify_sample_tissue" in prompt_names
+
+
+def test_mcp_manager_safe_launch_command():
+    from pathlib import Path
+    import pytest as _pytest
+    from openflexure_agent.ui.mcp_manager import MCPServerManager
+
+    cmd_sse = MCPServerManager.build_launch_command(transport="sse", port=8123)
+    assert "-c" not in cmd_sse
+    assert cmd_sse[1:] == ["-m", "openflexure_agent.cli", "mcp", "--transport", "sse", "--port", "8123"]
+
+    cmd_stdio = MCPServerManager.build_launch_command(transport="stdio", port=8000)
+    assert "-c" not in cmd_stdio
+    assert cmd_stdio[1:] == ["-m", "openflexure_agent.cli", "mcp", "--transport", "stdio"]
+
+    with _pytest.raises(ValueError):
+        MCPServerManager.build_launch_command(transport="sse'; import os; '", port=8000)
+
+    with _pytest.raises(ValueError):
+        MCPServerManager.build_launch_command(transport="sse", port=70000)
+
+    # Verify openflexure_agent/mcp/server.py defines the explicit stdio __main__ entrypoint
+    server_src = Path("openflexure_agent/mcp/server.py").read_text(encoding="utf-8")
+    assert 'mcp_server.run(transport="stdio")' in server_src
+

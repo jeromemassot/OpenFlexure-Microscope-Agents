@@ -590,4 +590,4 @@ mcp_server = create_mcp_server()
 
 
 if __name__ == "__main__":
-    mcp_server.run()
+    mcp_server.run(transport="stdio")

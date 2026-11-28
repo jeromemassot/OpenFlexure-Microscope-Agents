@@ -4,7 +4,7 @@ import asyncio
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 import httpx
 import mimetypes
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -91,8 +91,8 @@ class CredentialVerifyRequest(BaseModel):
 
 
 class MCPStartRequest(BaseModel):
-    transport: str = Field(default="sse")
-    port: int = Field(default=8000)
+    transport: Literal["stdio", "sse", "streamable-http"] = Field(default="sse")
+    port: int = Field(default=8000, ge=1, le=65535)
     mock_mode: Optional[bool] = None
 
 

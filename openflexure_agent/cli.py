@@ -48,10 +48,14 @@ def run_mcp():
 
     if args.transport == "stdio":
         server.run(transport="stdio")
-    elif args.transport == "sse":
-        server.run(transport="sse", port=args.port)
-    elif args.transport == "streamable-http":
-        server.run(transport="streamable-http", port=args.port)
+    elif args.transport in ("sse", "streamable-http"):
+        try:
+            server.run(transport=args.transport, port=args.port)
+        except TypeError:
+            # Compatibility fallback for older FastMCP builds where port is configured on server.settings
+            if hasattr(server, "settings") and hasattr(server.settings, "port"):
+                server.settings.port = args.port
+            server.run(transport=args.transport)
 
 
 def run_agent():
