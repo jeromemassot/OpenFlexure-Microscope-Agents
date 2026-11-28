@@ -11,6 +11,8 @@
 ![OpenFlexure](https://img.shields.io/badge/OpenFlexure-API_v2.10.1-006699?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-blue?style=for-the-badge)
 
+![OpenFlexure Microscope Agent & MCP Server Overview](public/openflexure-agents-banner.jpg)
+
 An agentic hardware control system, interactive web dashboard, and **Model Context Protocol (MCP)** server for the [OpenFlexure Microscope](https://openflexure.org/), built against the **OpenFlexure Microscope HTTP API v2.10.1** specification.
 
 Connects an OpenFlexure microscope on a **Raspberry Pi 4** (or the built-in hardware-free simulator) with **Google Agent Development Kit (ADK)** agents powered by either **Google Gemini** (`gemini-4-hydrogen`, `gemini-3.8-flash`) or **local OpenAI-compatible / LM Studio servers** (such as **MedGemma 1.5**), browser-based laboratory workflows, and external MCP clients (Claude Desktop, Claude Code, Cursor, Antigravity).
