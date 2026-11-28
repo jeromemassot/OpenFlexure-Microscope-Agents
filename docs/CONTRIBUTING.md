@@ -1,5 +1,7 @@
 # Contributing to OpenFlexure Microscope Agents
 
+[← Back to Main README](../README.md)
+
 Thank you for your interest in contributing to **OpenFlexure Microscope Agent & MCP Server**! Contributions of all kinds—bug fixes, new MCP tools, hardware compatibility improvements, local LLM adapters, UI enhancements, and documentation—are welcome.
 
 ---
@@ -35,7 +37,7 @@ You do **not** need physical OpenFlexure hardware to develop and test features:
 ```bash
 cp .env.example .env
 ```
-Set `OPENFLEXURE_MOCK_MODE=true` in `.env` to route all microscope calls to the built-in FastAPI v2.10.1 simulator. For agent testing without cloud API keys, you can point `LOCAL_LLM_BASE_URL` at a local OpenAI-compatible server (e.g., LM Studio at `http://127.0.0.1:1234`).
+Set `OPENFLEXURE_MOCK_MODE=true` in `.env` to route all microscope calls to the built-in FastAPI v2.10.1 simulator. For agent testing without cloud API keys, you can point `LOCAL_LLM_BASE_URL` at a local OpenAI-compatible server (e.g., LM Studio at `http://127.0.0.1:1234`). See [CONFIGURATION.md](./CONFIGURATION.md) for all `.env` options.
 
 ---
 
@@ -49,6 +51,7 @@ Set `OPENFLEXURE_MOCK_MODE=true` in `.env` to route all microscope calls to the 
 | `openflexure_agent/ui/` | FastAPI Web UI backend, MJPEG proxy, capture gallery/lightbox endpoints, MCP subprocess manager, and frontend (`templates/index.html`, `static/app.js`, `static/style.css`). |
 | `openflexure_agent/mock/` | In-process and standalone OpenFlexure HTTP API v2.10.1 simulator. |
 | `openflexure_agent/capture_catalog.py` | Local capture metadata/tag persistence (`.captures_metadata.json`) and path-safe image resolution. |
+| `docs/` | Project documentation and OpenFlexure HTTP API v2.10.1 OpenAPI specification. |
 | `tests/` | Automated `pytest` + `pytest-asyncio` test suite. |
 
 ---
@@ -68,7 +71,7 @@ Set `OPENFLEXURE_MOCK_MODE=true` in `.env` to route all microscope calls to the 
 
 4. **Security**:
    - Never log or commit API keys, tokens, or `.env` files.
-   - Validate and sanitize user- or LLM-supplied file/folder names (`resolve_safe_capture_file`, `_sanitize_folder_name`) to prevent path traversal.
+   - Validate and sanitize user- or LLM-supplied file/folder names (`safe_capture_dest_path`, `resolve_safe_capture_file`) to prevent path traversal.
    - Escape dynamic strings rendered into HTML in `app.js` (`escapeHtml()` / `DOMPurify.sanitize()`).
 
 5. **Testing**:
@@ -84,11 +87,11 @@ Set `OPENFLEXURE_MOCK_MODE=true` in `.env` to route all microscope calls to the 
 
 1. Create a feature or fix branch from `main` (e.g., `feat/new-tool` or `fix/stage-timeout`).
 2. Keep commits focused and use clear commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `test: ...`).
-3. Update `README.md` and `.env.example` if your change introduces new configuration variables, CLI flags, or MCP/ADK tools.
+3. Update relevant guides in `docs/`, `README.md`, and `.env.example` if your change introduces new configuration variables, CLI flags, or MCP/ADK tools.
 4. Confirm `pytest -v` passes cleanly and open a Pull Request describing what changed and why.
 
 ---
 
 ## License
 
-By contributing to this repository, you agree that your contributions will be dual-licensed under both the **MIT License** and the **Apache License, Version 2.0**, as stated in [LICENSE](./LICENSE).
+By contributing to this repository, you agree that your contributions will be dual-licensed under both the **MIT License** and the **Apache License, Version 2.0**, as stated in [LICENSE](../LICENSE).

@@ -1,5 +1,7 @@
 # Security Policy
 
+[← Back to Main README](../README.md)
+
 ## Supported Versions
 
 The following versions of **OpenFlexure Microscope Agent & MCP Server** currently receive security updates:
