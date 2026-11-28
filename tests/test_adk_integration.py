@@ -399,4 +399,13 @@ def test_capture_catalog_tags_and_path_safety(tmp_path, monkeypatch):
         _os.environ.clear()
         _os.environ.update(orig_env)
 
+    # Verify dynamic API/tool fields in app.js are escaped via escapeHtml() (P1-4)
+    app_js = Path("openflexure_agent/ui/static/app.js").read_text(encoding="utf-8")
+    assert "${data.title}" not in app_js
+    assert "${data.version}" not in app_js
+    assert "${t.name}" not in app_js
+    assert "${t.description" not in app_js
+    assert "${data.model_used || currentModel}" not in app_js
+    assert "${escapeHtml(data.model_used || currentModel)}" in app_js
+
 

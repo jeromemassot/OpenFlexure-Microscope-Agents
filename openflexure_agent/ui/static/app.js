@@ -597,12 +597,12 @@ async function testConnection() {
     const data = await res.json();
 
     if (data.online) {
-      resultSpan.innerHTML = `<span class="text-emerald-400 font-medium">✓ Online (${data.title} v${data.version}, ${data.latency_ms}ms)</span>`;
+      resultSpan.innerHTML = `<span class="text-emerald-400 font-medium">✓ Online (${escapeHtml(data.title)} v${escapeHtml(data.version)}, ${escapeHtml(data.latency_ms)}ms)</span>`;
     } else {
-      resultSpan.innerHTML = `<span class="text-rose-400 font-medium">✕ Offline: ${data.error || "Cannot reach host"} (${data.latency_ms}ms)</span>`;
+      resultSpan.innerHTML = `<span class="text-rose-400 font-medium">✕ Offline: ${escapeHtml(data.error || "Cannot reach host")} (${escapeHtml(data.latency_ms)}ms)</span>`;
     }
   } catch (err) {
-    resultSpan.innerHTML = `<span class="text-rose-400">✕ Error: ${err.message}</span>`;
+    resultSpan.innerHTML = `<span class="text-rose-400">✕ Error: ${escapeHtml(err.message)}</span>`;
   }
 }
 
@@ -685,9 +685,9 @@ function renderSelfTestCard(data) {
         c => `
         <div class="flex items-start space-x-1.5 leading-snug">
           <span>${c.passed ? "✅" : "❌"}</span>
-          <span class="text-slate-200 font-semibold">${c.name}:</span>
+          <span class="text-slate-200 font-semibold">${escapeHtml(c.name)}:</span>
           <span class="text-slate-400">${escapeHtml(c.details)}</span>
-          <span class="text-slate-500 text-[10px]">(${c.latency_ms}ms)</span>
+          <span class="text-slate-500 text-[10px]">(${escapeHtml(c.latency_ms)}ms)</span>
         </div>
       `
       )
@@ -748,11 +748,11 @@ async function runMicroscopeSelfTest(automatic = false) {
           <div class="bg-slate-900 border border-emerald-700/40 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
             <div class="flex items-center justify-between mb-1">
               <span class="font-medium text-emerald-400 text-xs">Microscope Readiness Self-Test (${automatic ? "Session Startup" : "Manual Check"})</span>
-              <span class="text-[10px] text-emerald-300 font-mono bg-emerald-950/80 px-2 py-0.5 rounded-full border border-emerald-700/50">${data.score} Passed</span>
+              <span class="text-[10px] text-emerald-300 font-mono bg-emerald-950/80 px-2 py-0.5 rounded-full border border-emerald-700/50">${escapeHtml(data.score)} Passed</span>
             </div>
             <p class="text-slate-200 text-xs break-words">${escapeHtml(data.message)}</p>
             <div class="mt-2.5 space-y-1 text-[11px] font-mono text-slate-300 bg-slate-950/80 p-2.5 rounded-xl border border-slate-800 break-words break-all">
-              ${data.checks.map(c => `<div class="break-words break-all">${c.passed ? "✅" : "❌"} <strong class="text-slate-200">${c.name}</strong>: ${escapeHtml(c.details)} <span class="text-slate-500">(${c.latency_ms}ms)</span></div>`).join("")}
+              ${data.checks.map(c => `<div class="break-words break-all">${c.passed ? "✅" : "❌"} <strong class="text-slate-200">${escapeHtml(c.name)}</strong>: ${escapeHtml(c.details)} <span class="text-slate-500">(${escapeHtml(c.latency_ms)}ms)</span></div>`).join("")}
             </div>
           </div>
         </div>
@@ -980,7 +980,7 @@ async function refreshMCPStatus(silent = false) {
     if (data.running) {
       badgeDot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
       badgeText.textContent = `MCP: Running (:${data.port})`;
-      statusText.innerHTML = `<span class="text-emerald-400 font-semibold">Running (PID ${data.pid})</span>`;
+      statusText.innerHTML = `<span class="text-emerald-400 font-semibold">Running (PID ${escapeHtml(data.pid)})</span>`;
       document.getElementById("mcp-start-btn").disabled = true;
       document.getElementById("mcp-stop-btn").disabled = false;
     } else {
@@ -1047,15 +1047,15 @@ async function loadMCPTools() {
         <div class="p-3 bg-slate-950 rounded-xl border border-slate-800/80 hover:border-slate-700 transition">
           <div class="font-mono text-teal-400 font-semibold text-xs flex items-center space-x-1.5">
             <span>⚙️</span>
-            <span>${t.name}</span>
+            <span>${escapeHtml(t.name)}</span>
           </div>
-          <div class="text-slate-400 text-[11px] mt-1 leading-relaxed">${t.description || "Microscope tool."}</div>
+          <div class="text-slate-400 text-[11px] mt-1 leading-relaxed">${escapeHtml(t.description || "Microscope tool.")}</div>
         </div>
       `
       )
       .join("");
   } catch (err) {
-    container.innerHTML = `<div class="text-rose-400">Error loading tools: ${err.message}</div>`;
+    container.innerHTML = `<div class="text-rose-400">Error loading tools: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -1228,7 +1228,7 @@ async function handleChatSubmit(e) {
         <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
           <div class="flex items-center justify-between mb-1">
             <span class="font-medium text-teal-400 text-xs">${escapeHtml(activeAuthorLabel)}</span>
-            <span class="text-[10px] text-slate-500 font-mono">${data.model_used || currentModel}</span>
+            <span class="text-[10px] text-slate-500 font-mono">${escapeHtml(data.model_used || currentModel)}</span>
           </div>
           ${toolCallsHtml}
           <div class="markdown-content break-words">${formatMarkdown(data.response)}</div>
