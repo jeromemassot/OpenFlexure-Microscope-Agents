@@ -79,14 +79,41 @@ async def test_env_endpoints(ui_client, tmp_path, monkeypatch):
     assert post_resp.status_code == 200
     assert post_resp.json()["status"] == "saved"
 
-    # Verify updated settings
+    # Verify updated settings (plaintext google_api_key must NEVER be returned)
     verify_resp = await ui_client.get("/api/env")
     v_data = verify_resp.json()
+    assert "google_api_key" not in v_data
+    assert v_data["has_api_key"] is True
+    assert v_data["google_api_key_masked"] == "test...2345"
     assert v_data["google_cloud_project"] == "my-test-project"
     assert v_data["google_cloud_location"] == "global"
     assert v_data["google_genai_use_vertexai"] is True
     assert v_data["default_gemini_model"] == "gemini-4-hydrogen"
     assert v_data["default_capture_dir"] == custom_dir
+
+    # Leaving google_api_key empty on subsequent POST /api/env preserves existing key
+    preserve_payload = dict(update_payload)
+    preserve_payload["google_api_key"] = None
+    await ui_client.post("/api/env", json=preserve_payload)
+    preserved_data = (await ui_client.get("/api/env")).json()
+    assert "google_api_key" not in preserved_data
+    assert preserved_data["has_api_key"] is True
+    assert preserved_data["google_api_key_masked"] == "test...2345"
+
+    # Explicitly setting clear_google_api_key=True removes the saved key
+    clear_payload = dict(preserve_payload)
+    clear_payload["clear_google_api_key"] = True
+    await ui_client.post("/api/env", json=clear_payload)
+    cleared_data = (await ui_client.get("/api/env")).json()
+    assert cleared_data["has_api_key"] is False
+    assert cleared_data["google_api_key_masked"] == ""
+
+    # Verify strict localhost CORS policy blocks untrusted external origins
+    evil_cors = await ui_client.get("/api/env", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in evil_cors.headers
+
+    local_cors = await ui_client.get("/api/env", headers={"Origin": "http://127.0.0.1:8080"})
+    assert local_cors.headers.get("access-control-allow-origin") == "http://127.0.0.1:8080"
 
 
 @pytest.mark.asyncio

@@ -573,12 +573,22 @@
 
           <!-- Section A: Google AI Studio -->
           <div id="section-studio" class="space-y-3">
-            <label class="block text-xs font-medium text-slate-300">Google AI Studio API Key (<code class="text-teal-400 font-mono">GOOGLE_API_KEY</code>)</label>
+            <div class="flex items-center justify-between">
+              <label class="block text-xs font-medium text-slate-300">Google AI Studio API Key (<code class="text-teal-400 font-mono">GOOGLE_API_KEY</code>)</label>
+              <div class="flex items-center space-x-2">
+                <span id="saved-api-key-status" class="hidden text-[11px] font-mono text-emerald-400"></span>
+                <button type="button" id="clear-api-key-btn" onclick="markClearSavedApiKey()" class="hidden text-[11px] text-rose-400 hover:text-rose-300 underline">
+                  Clear saved key
+                </button>
+              </div>
+            </div>
             <div class="relative">
               <input
                 type="password"
                 id="cfg-api-key"
+                oninput="onApiKeyInput()"
                 placeholder="AIzaSy..."
+                autocomplete="off"
                 class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-teal-500 pr-10"
               />
               <button type="button" onclick="togglePasswordVisibility('cfg-api-key')" class="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300">
@@ -586,7 +596,7 @@
               </button>
             </div>
             <p class="text-[11px] text-slate-500">
-              Get your key from <a href="https://aistudio.google.com/apikey" target="_blank" class="text-teal-400 hover:underline">Google AI Studio</a>.
+              Get your key from <a href="https://aistudio.google.com/apikey" target="_blank" class="text-teal-400 hover:underline">Google AI Studio</a>. Stored keys are masked and never sent back to the browser.
             </p>
           </div>
 
@@ -772,6 +782,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2.9"></script>
+  <script src="/static/app.js?v=3.0"></script>
 </body>
 </html>

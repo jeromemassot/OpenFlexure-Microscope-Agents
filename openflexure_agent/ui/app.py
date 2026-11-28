@@ -41,10 +41,14 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+    ],
+    allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Accept"],
 )
 
 # Global session service for ADK agents
@@ -60,6 +64,7 @@ class EnvUpdateRequest(BaseModel):
     action_timeout_seconds: float = Field(default=120.0)
     mock_mode: bool = Field(default=False)
     google_api_key: Optional[str] = None
+    clear_google_api_key: bool = Field(default=False)
     google_genai_use_vertexai: bool = Field(default=False)
     google_cloud_project: Optional[str] = None
     google_cloud_location: Optional[str] = Field(default="global")
@@ -130,7 +135,6 @@ async def get_env_settings():
         "mock_mode": s.mock_mode,
         "default_capture_dir": s.default_capture_dir,
         "save_on_microscope": s.save_on_microscope,
-        "google_api_key": s.google_api_key or "",
         "google_api_key_masked": masked_key,
         "has_api_key": bool(s.google_api_key),
         "google_genai_use_vertexai": s.google_genai_use_vertexai,
@@ -146,6 +150,15 @@ async def get_env_settings():
 @app.post("/api/env")
 async def update_env_settings(req: EnvUpdateRequest):
     """Save updated settings to .env file and apply to runtime."""
+    existing = get_settings()
+    submitted_key = req.google_api_key.strip() if (req.google_api_key and req.google_api_key.strip()) else None
+    if req.clear_google_api_key and not submitted_key:
+        effective_api_key = None
+    elif submitted_key:
+        effective_api_key = submitted_key
+    else:
+        effective_api_key = existing.google_api_key
+
     s = Settings(
         OPENFLEXURE_BASE_URL=req.base_url,
         OPENFLEXURE_TIMEOUT_SECONDS=req.timeout_seconds,
@@ -153,7 +166,7 @@ async def update_env_settings(req: EnvUpdateRequest):
         OPENFLEXURE_MOCK_MODE=req.mock_mode,
         OPENFLEXURE_DEFAULT_CAPTURE_DIR=req.default_capture_dir,
         OPENFLEXURE_SAVE_ON_MICROSCOPE=req.save_on_microscope,
-        GOOGLE_API_KEY=req.google_api_key if req.google_api_key else None,
+        GOOGLE_API_KEY=effective_api_key,
         GOOGLE_GENAI_USE_VERTEXAI=req.google_genai_use_vertexai,
         GOOGLE_CLOUD_PROJECT=req.google_cloud_project if req.google_cloud_project else None,
         GOOGLE_CLOUD_LOCATION=req.google_cloud_location or "global",

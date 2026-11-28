@@ -20,6 +20,7 @@ const GEMINI_MODEL_OPTIONS = [
 let detectedLocalModels = [];
 let localEndpointOnline = false;
 let lastGeminiCredsValid = null;
+let clearSavedApiKey = false;
 let activeTab = "agent";
 let currentModel = "gemini-4-hydrogen";
 let currentAuthMode = "studio";
@@ -358,7 +359,33 @@ async function loadSettings() {
 
     document.getElementById("cfg-base-url").value = data.base_url || "http://microscope.local:5000";
     document.getElementById("cfg-mock-mode").checked = !!data.mock_mode;
-    document.getElementById("cfg-api-key").value = data.google_api_key || "";
+
+    const apiKeyInput = document.getElementById("cfg-api-key");
+    const savedKeyStatus = document.getElementById("saved-api-key-status");
+    const clearKeyBtn = document.getElementById("clear-api-key-btn");
+    clearSavedApiKey = false;
+    if (apiKeyInput) {
+      apiKeyInput.value = "";
+      apiKeyInput.placeholder = data.has_api_key
+        ? `Saved (${data.google_api_key_masked || "********"}) — leave blank to keep, or enter new key`
+        : "AIzaSy...";
+    }
+    if (savedKeyStatus) {
+      if (data.has_api_key) {
+        savedKeyStatus.textContent = `✓ Saved: ${data.google_api_key_masked || "********"}`;
+        savedKeyStatus.classList.remove("hidden");
+      } else {
+        savedKeyStatus.textContent = "";
+        savedKeyStatus.classList.add("hidden");
+      }
+    }
+    if (clearKeyBtn) {
+      if (data.has_api_key) {
+        clearKeyBtn.classList.remove("hidden");
+      } else {
+        clearKeyBtn.classList.add("hidden");
+      }
+    }
 
     document.getElementById("cfg-use-vertex").checked = !!data.google_genai_use_vertexai;
     document.getElementById("cfg-vertex-project").value = data.google_cloud_project || "";
@@ -436,18 +463,45 @@ function togglePasswordVisibility(inputId) {
   }
 }
 
+function onApiKeyInput() {
+  const input = document.getElementById("cfg-api-key");
+  if (input && input.value.trim()) {
+    clearSavedApiKey = false;
+  }
+}
+
+function markClearSavedApiKey() {
+  clearSavedApiKey = true;
+  const input = document.getElementById("cfg-api-key");
+  const statusEl = document.getElementById("saved-api-key-status");
+  const clearBtn = document.getElementById("clear-api-key-btn");
+  if (input) {
+    input.value = "";
+    input.placeholder = "Saved key will be removed when you click Save Configuration";
+  }
+  if (statusEl) {
+    statusEl.textContent = "Pending removal on Save";
+    statusEl.classList.remove("hidden");
+  }
+  if (clearBtn) {
+    clearBtn.classList.add("hidden");
+  }
+}
+
 async function handleSettingsSave(e) {
   e.preventDefault();
   const btn = document.getElementById("save-settings-btn");
   const toast = document.getElementById("save-settings-toast");
   btn.disabled = true;
 
+  const typedApiKey = document.getElementById("cfg-api-key").value.trim();
   const payload = {
     base_url: document.getElementById("cfg-base-url").value.trim(),
     timeout_seconds: 10.0,
     action_timeout_seconds: 120.0,
     mock_mode: document.getElementById("cfg-mock-mode").checked,
-    google_api_key: document.getElementById("cfg-api-key").value.trim() || null,
+    google_api_key: typedApiKey || null,
+    clear_google_api_key: !typedApiKey && clearSavedApiKey,
     google_genai_use_vertexai: document.getElementById("cfg-use-vertex").checked,
     google_cloud_project: document.getElementById("cfg-vertex-project").value.trim() || null,
     google_cloud_location: document.getElementById("cfg-vertex-location").value.trim() || "global",
@@ -471,14 +525,8 @@ async function handleSettingsSave(e) {
     toast.classList.remove("hidden");
     setTimeout(() => toast.classList.add("hidden"), 4000);
 
-    currentModel = payload.default_gemini_model;
-    await detectLocalModels(false);
-    rebuildModelDropdowns(currentModel, currentModel);
-    document.getElementById("agent-model-select").value = currentModel;
-    updateModelBadge(currentModel);
+    await loadSettings();
     refreshMicroscopeState();
-    loadCapturedImages(false);
-    verifyCredentials(false);
   } catch (err) {
     alert("Failed to save settings: " + err.message);
   } finally {
