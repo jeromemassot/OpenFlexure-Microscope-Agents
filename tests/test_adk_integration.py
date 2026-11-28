@@ -269,6 +269,20 @@ def test_local_llm_agent_and_parsing(mock_client):
     )
     assert _clean_thought_preamble(seam_sample) == "The current stage position is:\n\n* X: 0"
 
+    # Regression test: trailing Markdown italics ending with '.*' (e.g. '*Note: ... diagnosis.*') must NOT truncate response
+    medgemma_histology_sample = (
+        "thought\nThe user wants me to inspect the provided image (`image/jpeg`).\n\n"
+        "1. **Inspect Image:** Elongated cells.\n"
+        "4. **Propose Classification:** Consistent with **spermatozoa** (e.g., semen).\n\n"
+        "Confidence Score: 5/5 - Characteristic of spermatozoa in a smear preparation.### 1. Microscopic Field Description\n"
+        "- **Stage Coordinates:** `X = 184970`\n\n---\n\n### 3. Proposed Tissue Classification\n"
+        "- **Primary Category:** Cytological Smear\n\n"
+        "*Note: This morphological assessment and classification are provided for research and educational decision-support only and do not constitute a definitive clinical diagnosis.*"
+    )
+    cleaned_histology = _clean_thought_preamble(medgemma_histology_sample)
+    assert cleaned_histology.startswith("### 1. Microscopic Field Description")
+    assert cleaned_histology.endswith("do not constitute a definitive clinical diagnosis.*")
+
     # Consecutive role merging for strict Jinja templates
     merged = _merge_consecutive_roles([
         {"role": "system", "content": "Sys"},

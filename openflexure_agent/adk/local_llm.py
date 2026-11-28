@@ -199,27 +199,50 @@ def _clean_thought_preamble(text: str) -> str:
     if not text:
         return text
 
-    # Handle explicit special tokens if present
+    # 1. Handle explicit special tokens if present
     cleaned = re.sub(r"<unused94>thought[\s\S]*?<unused95>\s*", "", text)
     cleaned = re.sub(r"<think>[\s\S]*?</think>\s*", "", cleaned)
 
-    # In llama.cpp / LM Studio GGUF decoding of MedGemma 1.5, <unused94> decodes to 'thought\n'
-    # and <unused95> is stripped with zero whitespace right before the actual response (e.g. '...coordinates.The current...').
+    # 2. In llama.cpp / LM Studio GGUF decoding of MedGemma 1.5, <unused94> decodes to 'thought\n'
+    # and <unused95> is stripped right before the user-facing Markdown response
+    # (e.g. '...smear preparation.### 1. Microscopic Field Description' or '...coordinates.The current...').
     if cleaned.startswith("thought\n") or cleaned.startswith("thought "):
-        # 1. Check if there is a fenced JSON block (tool call)
-        fence_idx = cleaned.find("```")
-        if fence_idx != -1:
-            return cleaned[fence_idx:].strip()
+        candidate: Optional[str] = None
 
-        # 2. Check for the stripped <unused95> zero-space seam (e.g. 'coordinates.The current...')
-        seam_matches = list(re.finditer(r"[.!?\"')](?=[A-Z#*])", cleaned))
-        if seam_matches:
-            return cleaned[seam_matches[-1].start() + 1 :].strip()
+        # 2a. Look for the FIRST stripped <unused95> zero-space seam after a word ending in sentence punctuation,
+        # followed immediately by a Markdown heading ('### '), bold block ('**Title'), or capitalized sentence ('The ').
+        # Avoids single-asterisk italic closings like 'diagnosis.*' and abbreviations like 'e.g.'.
+        seam_match = re.search(
+            r"[a-z0-9]{2,}[)\"']?[.!?][)\"']?(?=#{1,6}\s+\S|\*\*[A-Z0-9]|[A-Z][a-z]|[A-Z]\s)",
+            cleaned,
+        )
+        if seam_match:
+            candidate = cleaned[seam_match.end() :].strip()
 
-        # 3. Check if there is a clear Markdown heading or response paragraph after numbered thinking steps
-        md_match = re.search(r"\n(#{1,4}\s+|\*\*(?:Microscopic|Hello|Summary|Stage|Capture))", cleaned)
-        if md_match:
-            return cleaned[md_match.start() + 1 :].strip()
+        # 2b. If <unused95> followed a newline right before a Markdown heading (e.g. '\n### 1. ...')
+        if not candidate:
+            md_heading_match = re.search(r"\n(#{1,6}\s+\S[\s\S]*)$", cleaned)
+            if md_heading_match:
+                candidate = md_heading_match.group(1).strip()
+
+        # 2c. If MedGemma concluded its thought with a 'Confidence Score: ...' line followed by a newline
+        if not candidate:
+            conf_match = re.search(r"Confidence Score:[^\n]*\n+([\s\S]+)$", cleaned)
+            if conf_match:
+                candidate = conf_match.group(1).strip()
+
+        # 2d. Fenced JSON block (when model only emitted thought + JSON)
+        if not candidate:
+            fence_idx = cleaned.find("```")
+            if fence_idx != -1:
+                candidate = cleaned[fence_idx:].strip()
+
+        # Safety guard: never return a tiny punctuation artifact (such as '*') if real text existed
+        if candidate and len(re.sub(r"\W+", "", candidate)) >= 3:
+            return candidate
+
+        # Fallback: strip only the leading 'thought' marker line so the response is never lost
+        return re.sub(r"^thought[ \t]*\r?\n?", "", cleaned, count=1).strip()
 
     return cleaned.strip()
 
@@ -550,7 +573,7 @@ class LocalOpenAILlm(BaseLlm):
             "model": raw_model_id,
             "messages": messages,
             "temperature": 0.2,
-            "max_tokens": 1536,
+            "max_tokens": 3072,
         }
         if openai_tools and not use_prompt_tools:
             payload["tools"] = openai_tools
