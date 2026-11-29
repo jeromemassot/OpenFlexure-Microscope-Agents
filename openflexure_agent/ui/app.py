@@ -395,8 +395,9 @@ async def get_microscope_stream():
 
     async def mjpeg_proxy_generator():
         stream_worked = False
+        stream_timeout = httpx.Timeout(connect=5.0, read=None, write=5.0, pool=5.0)
         try:
-            async with httpx.AsyncClient(timeout=None) as stream_client:
+            async with httpx.AsyncClient(timeout=stream_timeout) as stream_client:
                 async with stream_client.stream("GET", url) as resp:
                     if resp.status_code == 200:
                         stream_worked = True

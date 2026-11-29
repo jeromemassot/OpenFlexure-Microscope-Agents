@@ -9,13 +9,41 @@ from openflexure_agent.mock.mock_server import create_mock_app
 
 @pytest.fixture(autouse=True)
 def preserve_env_file():
+    import os
+    from dotenv import load_dotenv
+    import openflexure_agent.config as cfg_mod
+
     env_path = Path(".env")
     original = env_path.read_text(encoding="utf-8") if env_path.exists() else None
-    yield
-    if original is not None:
-        env_path.write_text(original, encoding="utf-8")
-    elif env_path.exists():
-        env_path.unlink()
+    original_environ = os.environ.copy()
+
+    for key in list(os.environ.keys()):
+        if key.startswith(("OPENFLEXURE_", "GOOGLE_", "GEMINI_", "LOCAL_LLM_")) or key == "DEFAULT_GEMINI_MODEL":
+            os.environ.pop(key, None)
+
+    env_path.write_text(
+        "OPENFLEXURE_BASE_URL=http://127.0.0.1:5000\n"
+        "OPENFLEXURE_MOCK_MODE=true\n"
+        "OPENFLEXURE_SAVE_ON_MICROSCOPE=false\n",
+        encoding="utf-8",
+    )
+    load_dotenv(dotenv_path=env_path, override=True)
+    cfg_mod._last_env_mtime = env_path.stat().st_mtime
+    cfg_mod.get_settings.cache_clear()
+
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(original_environ)
+        if original is not None:
+            env_path.write_text(original, encoding="utf-8")
+            cfg_mod._last_env_mtime = env_path.stat().st_mtime
+        else:
+            if env_path.exists():
+                env_path.unlink()
+            cfg_mod._last_env_mtime = None
+        cfg_mod.get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -178,15 +206,41 @@ async def test_microscope_quick_actions(ui_client):
     assert snap_resp.status_code == 200
     assert snap_resp.headers["content-type"] == "image/jpeg"
 
-    # Live Stream
-    stream_resp = await ui_client.get("/api/microscope/stream")
-    assert stream_resp.status_code == 200
-    assert "multipart/x-mixed-replace" in stream_resp.headers["content-type"]
+    # Live Stream (consume first multipart frame chunk without waiting for endless stream EOF)
+    async with ui_client.stream("GET", "/api/microscope/stream") as stream_resp:
+        assert stream_resp.status_code == 200
+        assert "multipart/x-mixed-replace" in stream_resp.headers["content-type"]
+        first_chunk = b""
+        async for chunk in stream_resp.aiter_bytes():
+            first_chunk += chunk
+            if b"--frame" in first_chunk:
+                break
+        assert b"--frame" in first_chunk
 
 
 @pytest.mark.asyncio
-async def test_agent_chat_endpoint(ui_client):
-    # Test chat with Gemini 4 Hydrogen
+async def test_agent_chat_endpoint_without_credentials(ui_client, monkeypatch):
+    import sys
+    from openflexure_agent.config import Settings
+
+    ui_app_mod = sys.modules["openflexure_agent.ui.app"]
+    for var in ("GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_GENAI_USE_VERTEXAI"):
+        monkeypatch.delenv(var, raising=False)
+
+    no_cred_settings = Settings(
+        _env_file=None,
+        OPENFLEXURE_MOCK_MODE=True,
+        GOOGLE_API_KEY=None,
+        GOOGLE_GENAI_USE_VERTEXAI=False,
+    )
+    monkeypatch.setattr(ui_app_mod, "get_settings", lambda: no_cred_settings)
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("Runner.run_async must not be invoked when cloud credentials are absent")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(ui_app_mod.Runner, "run_async", fail_if_called)
+
     chat_resp = await ui_client.post(
         "/api/agent/chat",
         json={
@@ -196,34 +250,186 @@ async def test_agent_chat_endpoint(ui_client):
     )
     assert chat_resp.status_code == 200
     data = chat_resp.json()
-    assert "response" in data
+    assert "No Google Gemini Credentials Configured" in data["response"]
+    assert data["tool_calls"] == []
     assert data["model_used"] == "gemini-4-hydrogen"
+    assert data["agent_author"] == "microscope_operator"
 
-    # Test with gemini-3.8-flash
+
+@pytest.mark.asyncio
+async def test_agent_chat_endpoint_with_mocked_runner(ui_client, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from openflexure_agent.config import Settings
+
+    ui_app_mod = sys.modules["openflexure_agent.ui.app"]
+    monkeypatch.setattr(ui_app_mod, "_cached_runners", {})
+
+    mocked_settings = Settings(
+        _env_file=None,
+        OPENFLEXURE_MOCK_MODE=True,
+        GOOGLE_API_KEY="mock-unit-test-key",
+        LOCAL_LLM_BASE_URL="http://127.0.0.1:1234",
+        LOCAL_LLM_MODEL="medgemma-1.5-4b-it",
+    )
+    monkeypatch.setattr(ui_app_mod, "get_settings", lambda: mocked_settings)
+
+    captured_messages = []
+
+    async def fake_run_async(self, *, user_id, session_id, new_message, **kwargs):
+        captured_messages.append((session_id, new_message))
+        yield SimpleNamespace(
+            author="microscope_operator",
+            error_message=None,
+            content=SimpleNamespace(
+                parts=[
+                    SimpleNamespace(
+                        text=None,
+                        function_call=SimpleNamespace(
+                            name="inspect_microscope_field",
+                            args={"run_autofocus_first": True, "_inline_image_b64": "should_be_stripped"},
+                        ),
+                        function_response=None,
+                    )
+                ]
+            ),
+        )
+        yield SimpleNamespace(
+            author="medical_assistant",
+            error_message=None,
+            content=SimpleNamespace(
+                parts=[
+                    SimpleNamespace(
+                        text=None,
+                        function_call=None,
+                        function_response=SimpleNamespace(
+                            name="inspect_microscope_field",
+                            response={
+                                "status": "success",
+                                "sharpness": 2450.0,
+                                "_inline_image_b64": "raw_jpeg_base64_payload",
+                            },
+                        ),
+                    ),
+                    SimpleNamespace(
+                        text="Specimen shows normocytic erythrocytes in optimal focus.",
+                        function_call=None,
+                        function_response=None,
+                    ),
+                ]
+            ),
+        )
+
+    monkeypatch.setattr(ui_app_mod.Runner, "run_async", fake_run_async)
+
+    # 1. Cloud model: gemini-4-hydrogen
+    chat_resp = await ui_client.post(
+        "/api/agent/chat",
+        json={
+            "message": "Hello operator, inspect the slide",
+            "model": "gemini-4-hydrogen",
+            "session_id": "test_session_h4",
+        },
+    )
+    assert chat_resp.status_code == 200
+    data = chat_resp.json()
+    assert data["response"] == "Specimen shows normocytic erythrocytes in optimal focus."
+    assert data["model_used"] == "gemini-4-hydrogen"
+    assert data["agent_author"] == "medical_assistant"
+    assert len(data["tool_calls"]) == 2
+    assert "_inline_image_b64" not in data["tool_calls"][0]["args"]
+    assert "_inline_image_b64" not in data["tool_calls"][1]["response"]
+    assert data["tool_calls"][1]["response"]["sharpness"] == 2450.0
+
+    # 2. Cloud model: gemini-3.8-flash
     chat_resp_38 = await ui_client.post(
         "/api/agent/chat",
         json={
             "message": "Inspect the field and classify the tissue",
             "model": "gemini-3.8-flash",
+            "session_id": "test_session_f38",
         },
     )
     assert chat_resp_38.status_code == 200
     assert chat_resp_38.json()["model_used"] == "gemini-3.8-flash"
-    assert "agent_author" in chat_resp_38.json()
+    assert chat_resp_38.json()["agent_author"] == "medical_assistant"
+
+    # 3. Local VLM model: verifies automatic live stream frame injection + mocked Runner execution
+    chat_resp_local = await ui_client.post(
+        "/api/agent/chat",
+        json={
+            "message": "Inspect what is visible on the slide right now",
+            "model": "local/medgemma-1.5-4b-it",
+            "session_id": "test_session_local",
+        },
+    )
+    assert chat_resp_local.status_code == 200
+    local_data = chat_resp_local.json()
+    assert local_data["model_used"] == "local/medgemma-1.5-4b-it"
+    assert local_data["tool_calls"][0]["name"] == "live_microscope_stream"
+    assert local_data["tool_calls"][0]["response"]["status"] == "acquired_live_frame"
+    assert len(captured_messages) == 3
 
 
 @pytest.mark.asyncio
-async def test_verify_credentials_endpoint(ui_client):
-    # Test verify with explicitly invalid key
-    resp = await ui_client.post(
+async def test_verify_credentials_endpoint(ui_client, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from google import genai
+    from openflexure_agent.config import Settings
+
+    ui_app_mod = sys.modules["openflexure_agent.ui.app"]
+    for var in ("GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_GENAI_USE_VERTEXAI"):
+        monkeypatch.delenv(var, raising=False)
+
+    empty_settings = Settings(
+        _env_file=None,
+        OPENFLEXURE_MOCK_MODE=True,
+        GOOGLE_API_KEY=None,
+        GOOGLE_GENAI_USE_VERTEXAI=False,
+    )
+    monkeypatch.setattr(ui_app_mod, "get_settings", lambda: empty_settings)
+
+    # 1. Missing credentials -> deterministic offline rejection
+    missing_resp = await ui_client.post(
+        "/api/env/verify-credentials",
+        json={"model": "gemini-4-hydrogen"},
+    )
+    assert missing_resp.status_code == 200
+    assert missing_resp.json()["valid"] is False
+    assert "No API key" in missing_resp.json()["error"]
+
+    # 2. Mocked GenAI client rejecting an invalid key without network calls
+    class FakeGenAIClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.models = self
+
+        def get(self, *, model: str):
+            if self.kwargs.get("api_key") == "valid_mock_key":
+                return SimpleNamespace(display_name="Gemini 4 Hydrogen")
+            raise RuntimeError("401 API_KEY_INVALID: API key not valid")
+
+    monkeypatch.setattr(genai, "Client", FakeGenAIClient)
+
+    invalid_resp = await ui_client.post(
         "/api/env/verify-credentials",
         json={"google_api_key": "invalid_fake_key_12345", "model": "gemini-4-hydrogen"},
     )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "valid" in data
-    assert data["valid"] is False
-    assert "error" in data or "message" in data
+    assert invalid_resp.status_code == 200
+    invalid_data = invalid_resp.json()
+    assert invalid_data["valid"] is False
+    assert "API_KEY_INVALID" in invalid_data["error"]
+
+    # 3. Mocked GenAI client accepting a valid key
+    valid_resp = await ui_client.post(
+        "/api/env/verify-credentials",
+        json={"google_api_key": "valid_mock_key", "model": "gemini-4-hydrogen"},
+    )
+    assert valid_resp.status_code == 200
+    valid_data = valid_resp.json()
+    assert valid_data["valid"] is True
+    assert valid_data["display_name"] == "Gemini 4 Hydrogen"
 
 
 @pytest.mark.asyncio
