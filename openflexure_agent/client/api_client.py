@@ -3,10 +3,11 @@
 import asyncio
 import time
 from typing import Any, Dict, Optional
+
 import httpx
 
-from openflexure_agent.config import Settings, get_settings
 from openflexure_agent.client.models import ActionStatus
+from openflexure_agent.config import Settings, get_settings
 
 
 class OpenFlexureAPIError(Exception):
@@ -59,15 +60,15 @@ class OpenFlexureClient:
         self._sync_client: Optional[httpx.Client] = None
 
         # Subsystems initialized lazily
-        from openflexure_agent.client.stage import StageClient
-        from openflexure_agent.client.camera import CameraClient
         from openflexure_agent.client.autofocus import AutofocusClient
+        from openflexure_agent.client.camera import CameraClient
+        from openflexure_agent.client.captures import CapturesClient
         from openflexure_agent.client.mapping import MappingClient
         from openflexure_agent.client.scan import ScanClient
-        from openflexure_agent.client.captures import CapturesClient
+        from openflexure_agent.client.stage import StageClient
         from openflexure_agent.client.storage import StorageClient
-        from openflexure_agent.client.zipbuilder import ZipBuilderClient
         from openflexure_agent.client.system import SystemClient
+        from openflexure_agent.client.zipbuilder import ZipBuilderClient
 
         self.stage = StageClient(self)
         self.camera = CameraClient(self)

@@ -1,6 +1,7 @@
 """Autofocus client for OpenFlexure autofocus routines and sharpness analysis."""
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
+
 from openflexure_agent.client.models import (
     ActionStatus,
     AutofocusInput,

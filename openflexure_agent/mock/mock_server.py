@@ -3,13 +3,12 @@
 Enables offline development and testing of agents and MCP servers without physical hardware.
 """
 
-import io
 import time
 import uuid
 from typing import Any, Dict, List, Optional
+
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import StreamingResponse
 
 
 def create_mock_app() -> FastAPI:

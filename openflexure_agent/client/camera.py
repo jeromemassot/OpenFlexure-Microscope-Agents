@@ -1,6 +1,7 @@
 """Camera client for OpenFlexure imaging, captures, and streaming."""
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
 from openflexure_agent.client.models import (
     ActionStatus,
     BasicCaptureArgs,

@@ -1,16 +1,19 @@
 """Tests for OpenFlexure Web UI API."""
 
-import pytest
 from pathlib import Path
+
+import pytest
 from httpx import ASGITransport, AsyncClient
+
 from openflexure_agent.ui.app import app
-from openflexure_agent.mock.mock_server import create_mock_app
 
 
 @pytest.fixture(autouse=True)
 def preserve_env_file():
     import os
+
     from dotenv import load_dotenv
+
     import openflexure_agent.config as cfg_mod
 
     env_path = Path(".env")
@@ -221,6 +224,7 @@ async def test_microscope_quick_actions(ui_client):
 @pytest.mark.asyncio
 async def test_agent_chat_endpoint_without_credentials(ui_client, monkeypatch):
     import sys
+
     from openflexure_agent.config import Settings
 
     ui_app_mod = sys.modules["openflexure_agent.ui.app"]
@@ -260,6 +264,7 @@ async def test_agent_chat_endpoint_without_credentials(ui_client, monkeypatch):
 async def test_agent_chat_endpoint_with_mocked_runner(ui_client, monkeypatch):
     import sys
     from types import SimpleNamespace
+
     from openflexure_agent.config import Settings
 
     ui_app_mod = sys.modules["openflexure_agent.ui.app"]
@@ -375,7 +380,9 @@ async def test_agent_chat_endpoint_with_mocked_runner(ui_client, monkeypatch):
 async def test_verify_credentials_endpoint(ui_client, monkeypatch):
     import sys
     from types import SimpleNamespace
+
     from google import genai
+
     from openflexure_agent.config import Settings
 
     ui_app_mod = sys.modules["openflexure_agent.ui.app"]

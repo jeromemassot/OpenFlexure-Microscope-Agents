@@ -1,6 +1,7 @@
 """ZipBuilder client for batch packaging and downloading captures."""
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
 from openflexure_agent.client.models import ActionStatus, ZipObject
 
 if TYPE_CHECKING:

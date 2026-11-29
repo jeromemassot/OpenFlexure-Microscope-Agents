@@ -15,7 +15,6 @@ from openflexure_agent.client.models import (
     StagePosition,
     TileScanArgs,
 )
-
 from openflexure_agent.client.readiness import run_microscope_readiness_check
 
 __all__ = [

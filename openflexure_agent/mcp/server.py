@@ -1,6 +1,5 @@
 """Model Context Protocol (MCP) Server for OpenFlexure Microscope."""
 
-import asyncio
 import json
 import re
 from pathlib import Path
@@ -18,7 +17,6 @@ from openflexure_agent.capture_catalog import (
     sanitize_capture_filename,
 )
 from openflexure_agent.client.api_client import OpenFlexureClient
-from openflexure_agent.client.models import CaptureResize
 from openflexure_agent.config import get_settings
 
 
@@ -266,7 +264,7 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             x_pixels: Pixel displacement along X axis in image frame.
             y_pixels: Pixel displacement along Y axis in image frame.
         """
-        action = await api_client.mapping.move_in_image_coordinates(x=x_pixels, y=y_pixels, wait=True)
+        await api_client.mapping.move_in_image_coordinates(x=x_pixels, y=y_pixels, wait=True)
         pos = await api_client.stage.get_position()
         return f"Translated by ({x_pixels}, {y_pixels}) pixels. Stage now at: x={pos.x}, y={pos.y}, z={pos.z}."
 

@@ -1,14 +1,11 @@
 """Subprocess manager for running and monitoring the OpenFlexure MCP Server."""
 
-import asyncio
 import os
 import subprocess
 import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional
-from openflexure_agent.config import get_settings
-
 
 ALLOWED_MCP_TRANSPORTS = ("stdio", "sse", "streamable-http")
 

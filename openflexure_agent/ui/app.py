@@ -1,18 +1,24 @@
 """FastAPI Web UI backend for OpenFlexure Microscope Agent System."""
 
 import asyncio
+import mimetypes
 import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
+
 import httpx
-import mimetypes
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
 from pydantic import BaseModel, Field
 
+from openflexure_agent.adk.agent import create_microscope_operator_agent
+from openflexure_agent.adk.local_llm import detect_local_endpoint_models, is_local_model
 from openflexure_agent.capture_catalog import (
     list_local_captures,
     normalize_tags,
@@ -20,15 +26,10 @@ from openflexure_agent.capture_catalog import (
     resolve_safe_capture_file,
     safe_capture_dest_path,
 )
-from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
 from openflexure_agent.client.api_client import OpenFlexureClient
+from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
 from openflexure_agent.mcp.server import create_mcp_server
 from openflexure_agent.ui.mcp_manager import get_mcp_manager
-from openflexure_agent.adk.agent import create_agent_by_role, create_microscope_operator_agent
-from openflexure_agent.adk.local_llm import detect_local_endpoint_models, is_local_model
-from google.adk.runners import Runner
-from google.adk.sessions import InMemorySessionService
-from google.genai import types
 
 UI_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = UI_DIR / "templates"
@@ -635,9 +636,9 @@ async def get_local_capture_file(path: str):
     try:
         target_file = resolve_safe_capture_file(rel_path=path, base_dir=base_dir)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=str(e)) from e
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
     guessed_mime, _ = mimetypes.guess_type(target_file.name)
     return FileResponse(

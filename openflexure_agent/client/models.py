@@ -1,6 +1,7 @@
 """Data models for OpenFlexure Microscope API v2.10.1."""
 
 from typing import Any, Dict, List, Optional, Union
+
 from pydantic import BaseModel, Field
 
 

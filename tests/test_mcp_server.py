@@ -2,6 +2,7 @@
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.mcp.server import create_mcp_server
 from openflexure_agent.mock.mock_server import create_mock_app
@@ -81,7 +82,9 @@ async def test_mcp_resources_and_prompts(mcp_server_instance):
 
 def test_mcp_manager_safe_launch_command():
     from pathlib import Path
+
     import pytest as _pytest
+
     from openflexure_agent.ui.mcp_manager import MCPServerManager
 
     cmd_sse = MCPServerManager.build_launch_command(transport="sse", port=8123)

@@ -27,6 +27,7 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+    "ruff>=0.6.0",
 ]
 
 [project.scripts]
@@ -42,3 +43,18 @@ packages = ["openflexure_agent"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = [
+    "E501",  # Long LLM system prompts, tool docstrings, and descriptive strings
+    "B008",  # FastAPI parameter defaults in route signatures
+    "UP006", # Preserve typing.Dict/List/Tuple for ADK/MCP schema introspection compatibility
+    "UP007", # Preserve typing.Union for ADK/MCP schema introspection compatibility
+    "UP035", # Allow importing Dict/List/Tuple from typing
+    "UP045", # Preserve Optional[T] for ADK/MCP tool signature compatibility
+]

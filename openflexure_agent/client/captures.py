@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import urlparse
+
 from openflexure_agent.client.models import CaptureMetadata
 
 if TYPE_CHECKING:

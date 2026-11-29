@@ -1,6 +1,7 @@
 """Tile scan client for multi-field automated specimen tiling."""
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
 from openflexure_agent.client.models import ActionStatus, CaptureResize, TileScanArgs
 
 if TYPE_CHECKING:

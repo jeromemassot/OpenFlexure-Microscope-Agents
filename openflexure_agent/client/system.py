@@ -1,6 +1,7 @@
 """System client for microscope status, settings, logs, and action management."""
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
 from openflexure_agent.client.models import ActionStatus
 
 if TYPE_CHECKING:

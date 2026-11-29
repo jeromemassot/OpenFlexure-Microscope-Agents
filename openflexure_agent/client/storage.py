@@ -1,6 +1,7 @@
 """Storage client for autostorage location configuration."""
 
 from typing import TYPE_CHECKING, Any, Dict, List
+
 if TYPE_CHECKING:
     from openflexure_agent.client.api_client import OpenFlexureClient
 

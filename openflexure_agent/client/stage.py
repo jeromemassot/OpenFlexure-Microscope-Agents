@@ -1,6 +1,7 @@
 """Stage client for OpenFlexure stage positioning and configuration."""
 
 from typing import TYPE_CHECKING, Any, Dict, Optional
+
 from openflexure_agent.client.models import ActionStatus, MoveStageInput, StageGeometry, StagePosition
 
 if TYPE_CHECKING:

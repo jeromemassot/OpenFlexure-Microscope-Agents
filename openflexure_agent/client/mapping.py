@@ -1,6 +1,7 @@
 """Camera-stage mapping client for pixel coordinate navigation and calibration."""
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
 from openflexure_agent.client.models import (
     ActionStatus,
     Calibrate1DInput,

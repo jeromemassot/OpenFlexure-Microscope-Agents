@@ -1,15 +1,17 @@
 """Tests for Google ADK Agent integration."""
 
-import pytest
 from pathlib import Path
+
+import pytest
 from httpx import ASGITransport, AsyncClient
-from openflexure_agent.adk.direct_tools import OpenFlexureDirectTools, get_all_direct_tools
+
 from openflexure_agent.adk.agent import (
     create_agent_by_role,
     create_autonomous_scanner_agent,
     create_medical_assistant_agent,
     create_microscope_operator_agent,
 )
+from openflexure_agent.adk.direct_tools import OpenFlexureDirectTools
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.mock.mock_server import create_mock_app
 
@@ -82,6 +84,7 @@ async def test_direct_tools_execution(mock_client):
 
     # Test vision callback injects inline_data part by loading directly from local_path on disk
     from google.genai import types
+
     from openflexure_agent.adk.agent import _inject_microscope_vision_callback
 
     class DummyLlmRequest:
@@ -193,6 +196,7 @@ def test_action_status_flexible_output():
 
 def test_direct_tools_error_handling(mock_client):
     import httpx
+
     from openflexure_agent.client.api_client import OpenFlexureAPIError
 
     tools = OpenFlexureDirectTools(client=mock_client)
@@ -335,6 +339,7 @@ def test_local_llm_agent_and_parsing(mock_client):
 
 def test_capture_catalog_tags_and_path_safety(tmp_path, monkeypatch):
     import pytest as _pytest
+
     from openflexure_agent.capture_catalog import (
         list_local_captures,
         record_capture_metadata,

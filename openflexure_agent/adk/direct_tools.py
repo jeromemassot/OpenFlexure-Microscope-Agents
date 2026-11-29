@@ -3,7 +3,9 @@
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+
 import httpx
+
 from openflexure_agent.capture_catalog import (
     normalize_tags,
     record_capture_metadata,

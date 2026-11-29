@@ -1,9 +1,9 @@
 """Unified Command Line Interface for OpenFlexure Microscope Agent System."""
 
 import argparse
-import asyncio
 import os
 import sys
+
 import uvicorn
 
 from openflexure_agent.config import get_settings

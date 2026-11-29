@@ -5,6 +5,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
+
 from dotenv import load_dotenv
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -251,7 +252,7 @@ class Settings(BaseSettings):
         _get_cached_settings.cache_clear()
 
 
-@lru_cache()
+@lru_cache
 def _get_cached_settings() -> Settings:
     """Internal cached settings loader."""
     settings = Settings()
