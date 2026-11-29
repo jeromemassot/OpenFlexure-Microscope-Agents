@@ -1,5 +1,6 @@
 # OpenFlexure Microscope Agent & MCP Server
 
+[![CI](https://img.shields.io/github/actions/workflow/status/jeromemassot/OpenFlexure-Microscope-Agents/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/jeromemassot/OpenFlexure-Microscope-Agents/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![Google ADK](https://img.shields.io/badge/Google_ADK-Framework-4285F4?style=for-the-badge&logo=google&logoColor=white)
 ![Google Gemini](https://img.shields.io/badge/Google_Gemini-4_Hydrogen_%7C_3.8-8E75C4?style=for-the-badge&logo=googlegemini&logoColor=white)

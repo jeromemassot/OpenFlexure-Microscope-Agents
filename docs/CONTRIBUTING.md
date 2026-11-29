@@ -74,9 +74,10 @@ Set `OPENFLEXURE_MOCK_MODE=true` in `.env` to route all microscope calls to the 
    - Validate and sanitize user- or LLM-supplied file/folder names (`safe_capture_dest_path`, `resolve_safe_capture_file`) to prevent path traversal.
    - Escape dynamic strings rendered into HTML in `app.js` (`escapeHtml()` / `DOMPurify.sanitize()`).
 
-5. **Testing**:
-   - Run the test suite before submitting a pull request:
+5. **Linting & Testing**:
+   - Run static analysis and the test suite locally before submitting a pull request (matching the GitHub Actions CI pipeline in `.github/workflows/ci.yml`):
      ```bash
+     ruff check openflexure_agent tests
      pytest -v
      ```
    - Add deterministic unit/integration tests in `tests/` using the built-in `create_mock_app()` ASGI simulator—tests should pass offline without physical hardware or billed external API calls.

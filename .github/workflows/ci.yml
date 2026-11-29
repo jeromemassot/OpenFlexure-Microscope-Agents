@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint-and-test:
+    name: Python ${{ matrix.python-version }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+        include:
+          - os: windows-latest
+            python-version: "3.12"
+
+    env:
+      OPENFLEXURE_MOCK_MODE: "true"
+      OPENFLEXURE_SAVE_ON_MICROSCOPE: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run Ruff static analysis
+        run: ruff check openflexure_agent tests
+
+      - name: Verify relative documentation links
+        shell: python
+        run: |
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path(".")
+          md_files = [root / "README.md"] + sorted((root / "docs").glob("*.md"))
+          link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+          broken = []
+
+          for md in md_files:
+              text = md.read_text(encoding="utf-8")
+              stripped = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+              for match in link_re.finditer(stripped):
+                  target = match.group(1).strip()
+                  if target.startswith(("http://", "https://", "mailto:", "#")):
+                      continue
+                  path_part = target.split("#", 1)[0]
+                  if not path_part:
+                      continue
+                  resolved = (md.parent / path_part).resolve()
+                  if not resolved.exists():
+                      broken.append((md.as_posix(), target))
+
+          if broken:
+              for src, link in broken:
+                  print(f"Broken relative link in {src}: {link}")
+              sys.exit(1)
+          print(f"Verified relative links across {len(md_files)} Markdown files.")
+
+      - name: Run Pytest suite
+        run: pytest -v
