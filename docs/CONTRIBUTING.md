@@ -50,7 +50,7 @@ Set `OPENFLEXURE_MOCK_MODE=true` in `.env` to route all microscope calls to the 
 | `openflexure_agent/adk/` | Google ADK 3-agent hierarchy (`microscope_operator`, `medical_assistant`, `scanner_specialist`), direct tools, `McpToolset`, multimodal vision callback, and `LocalOpenAILlm` adapter. |
 | `openflexure_agent/ui/` | FastAPI Web UI backend, MJPEG proxy, capture gallery/lightbox endpoints, MCP subprocess manager, and frontend (`templates/index.html`, `static/app.js`, `static/style.css`). |
 | `openflexure_agent/mock/` | In-process and standalone OpenFlexure HTTP API v2.10.1 simulator. |
-| `openflexure_agent/capture_catalog.py` | Local capture metadata/tag persistence (`.captures_metadata.json`) and path-safe image resolution. |
+| `openflexure_agent/capture_catalog.py` | Local capture tag & written-note persistence (`#hashtag` auto-tagging in `.captures_metadata.json`) and path-safe image resolution. |
 | `docs/` | Project documentation and OpenFlexure HTTP API v2.10.1 OpenAPI specification. |
 | `tests/` | Automated `pytest` + `pytest-asyncio` test suite. |
 

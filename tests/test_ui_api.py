@@ -531,13 +531,24 @@ async def test_local_llm_settings_and_detection(ui_client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_captured_images_gallery_and_popup_file_endpoint(ui_client, tmp_path):
-    # Verify Captured Images browser sits right below Readiness Check in right sidebar + Lightbox modal exists
+    # Verify Captured Images browser sits below Readiness Check, Write Notes sits below Captured Images, and Lightbox modal exists
     idx_resp = await ui_client.get("/")
     assert idx_resp.status_code == 200
     html = idx_resp.text
     assert "captured-images-card" in html
+    assert "capture-notes-card" in html
+    assert "capture-notes-tags-list" in html
+    assert "capture-notes-textarea" in html
     assert "capture-lightbox-modal" in html
-    assert html.index("self-test-card") < html.index("captured-images-card")
+    assert html.index("self-test-card") < html.index("captured-images-card") < html.index("capture-notes-card")
+
+    # Verify frontend JS wires single-click toggle selection/unselection, tag deletion, and double-click lightbox popup
+    js_resp = await ui_client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    assert 'onclick="handleCaptureCardClick(event,' in js_resp.text
+    assert 'ondblclick="handleCaptureCardDblClick(event,' in js_resp.text
+    assert "deselectCapture()" in js_resp.text
+    assert "removeSelectedCaptureTagByIndex(" in js_resp.text
 
     gallery_dir = tmp_path / "gallery_captures"
     await ui_client.post(
@@ -584,7 +595,129 @@ async def test_captured_images_gallery_and_popup_file_endpoint(ui_client, tmp_pa
 
     items_by_name = {item["name"]: item for item in gallery["captures"]}
     assert items_by_name["tagged_blood_smear.jpeg"]["tags"] == ["blood-smear", "giemsa", "40x"]
+    assert items_by_name["tagged_blood_smear.jpeg"]["notes"] == ""
     assert items_by_name["untagged_overview.jpeg"]["tags"] == []
+    assert items_by_name["untagged_overview.jpeg"]["notes"] == ""
+
+    # Save written notes for selected capture and verify they are stored in the same .captures_metadata.json file as tags
+    notes_resp = await ui_client.post(
+        "/api/captures/notes",
+        json={
+            "path": "tagged_blood_smear.jpeg",
+            "notes": "Well-spread peripheral blood film; normocytic RBCs and 2 segmented neutrophils in FOV.",
+        },
+    )
+    assert notes_resp.status_code == 200
+    notes_data = notes_resp.json()
+    assert notes_data["status"] == "saved"
+    assert notes_data["notes"] == "Well-spread peripheral blood film; normocytic RBCs and 2 segmented neutrophils in FOV."
+    assert notes_data["tags"] == ["blood-smear", "giemsa", "40x"]
+
+    import json
+
+    from openflexure_agent.capture_catalog import METADATA_FILENAME, record_capture_metadata
+
+    meta_json = json.loads((gallery_dir / METADATA_FILENAME).read_text(encoding="utf-8"))
+    entry = meta_json["captures"]["tagged_blood_smear.jpeg"]
+    assert entry["tags"] == ["blood-smear", "giemsa", "40x"]
+    assert entry["notes"] == "Well-spread peripheral blood film; normocytic RBCs and 2 segmented neutrophils in FOV."
+
+    # Verify GET /api/captures/local returns persisted notes alongside tags
+    list_after_notes = (await ui_client.get("/api/captures/local")).json()
+    updated_items = {item["name"]: item for item in list_after_notes["captures"]}
+    assert (
+        updated_items["tagged_blood_smear.jpeg"]["notes"]
+        == "Well-spread peripheral blood film; normocytic RBCs and 2 segmented neutrophils in FOV."
+    )
+    assert updated_items["tagged_blood_smear.jpeg"]["tags"] == ["blood-smear", "giemsa", "40x"]
+    assert updated_items["untagged_overview.jpeg"]["notes"] == ""
+
+    # Updating tags via record_capture_metadata without passing notes preserves existing written notes
+    record_capture_metadata(
+        base_dir=gallery_dir,
+        image_path=gallery_dir / "tagged_blood_smear.jpeg",
+        tags=["blood-smear", "giemsa", "40x", "reviewed"],
+    )
+    preserved_items = {
+        item["name"]: item for item in (await ui_client.get("/api/captures/local")).json()["captures"]
+    }
+    assert preserved_items["tagged_blood_smear.jpeg"]["tags"] == ["blood-smear", "giemsa", "40x", "reviewed"]
+    assert (
+        preserved_items["tagged_blood_smear.jpeg"]["notes"]
+        == "Well-spread peripheral blood film; normocytic RBCs and 2 segmented neutrophils in FOV."
+    )
+
+    # Words starting with # in written notes are automatically added as tags (ignoring URL #fragments and deduplicating)
+    hashtag_notes_resp = await ui_client.post(
+        "/api/captures/notes",
+        json={
+            "path": "tagged_blood_smear.jpeg",
+            "notes": "Observed #normocytic RBCs and #neutrophil_2 (#40x); ref https://lab.local/atlas#slide1.",
+        },
+    )
+    assert hashtag_notes_resp.status_code == 200
+    hashtag_data = hashtag_notes_resp.json()
+    assert hashtag_data["tags"] == ["blood-smear", "giemsa", "40x", "reviewed", "normocytic", "neutrophil_2"]
+
+    gallery_with_hashtags = (await ui_client.get("/api/captures/local")).json()
+    assert {"blood-smear", "giemsa", "40x", "reviewed", "normocytic", "neutrophil_2"} <= set(
+        gallery_with_hashtags["all_tags"]
+    )
+    assert "slide1" not in gallery_with_hashtags["all_tags"]
+
+    # Deleting an existing tag via Write Notes removes it from .captures_metadata.json (and strips '#' in notes if present)
+    del_tag_resp = await ui_client.post(
+        "/api/captures/tags/delete",
+        json={"path": "tagged_blood_smear.jpeg", "tag": "normocytic"},
+    )
+    assert del_tag_resp.status_code == 200
+    del_tag_data = del_tag_resp.json()
+    assert del_tag_data["status"] == "deleted"
+    assert "normocytic" not in del_tag_data["tags"]
+    assert "Observed normocytic RBCs" in del_tag_data["notes"]
+
+    # Deleting a non-note tag (e.g. 'giemsa') removes it cleanly without altering unrelated notes
+    del_giemsa_resp = await ui_client.post(
+        "/api/captures/tags/delete",
+        json={"path": "tagged_blood_smear.jpeg", "tag": "#giemsa"},
+    )
+    assert del_giemsa_resp.status_code == 200
+    assert "giemsa" not in del_giemsa_resp.json()["tags"]
+    assert "neutrophil_2" in del_giemsa_resp.json()["tags"]
+
+    # Clearing notes keeps remaining tags intact
+    clear_notes_resp = await ui_client.post(
+        "/api/captures/notes",
+        json={"path": "tagged_blood_smear.jpeg", "notes": "   "},
+    )
+    assert clear_notes_resp.status_code == 200
+    assert clear_notes_resp.json()["notes"] == ""
+    assert clear_notes_resp.json()["tags"] == ["blood-smear", "40x", "reviewed", "neutrophil_2"]
+
+    # Reject path traversal and missing files on notes and tag-delete endpoints
+    notes_traversal = await ui_client.post(
+        "/api/captures/notes",
+        json={"path": "../../.env", "notes": "malicious"},
+    )
+    assert notes_traversal.status_code in (403, 404)
+
+    tag_del_traversal = await ui_client.post(
+        "/api/captures/tags/delete",
+        json={"path": "../../.env", "tag": "40x"},
+    )
+    assert tag_del_traversal.status_code in (403, 404)
+
+    notes_missing = await ui_client.post(
+        "/api/captures/notes",
+        json={"path": "does_not_exist.jpeg", "notes": "note"},
+    )
+    assert notes_missing.status_code == 404
+
+    tag_del_missing = await ui_client.post(
+        "/api/captures/tags/delete",
+        json={"path": "does_not_exist.jpeg", "tag": "40x"},
+    )
+    assert tag_del_missing.status_code == 404
 
     # Fetch full-resolution image via popup endpoint
     file_resp = await ui_client.get("/api/captures/file", params={"path": "tagged_blood_smear.jpeg"})

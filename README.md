@@ -24,9 +24,9 @@ Connects an OpenFlexure microscope on a **Raspberry Pi 4** (or the built-in hard
 
 - **Hierarchical 3-Agent ADK Team (`openflexure_agent.adk`)**: Automatic specialist delegation across **`microscope_operator`** (3D stage control, autofocus, captures & 6-point readiness diagnostics), **`medical_assistant`** (live stream histological inspection, cellular structure ID & tissue classification), and **`scanner_specialist`** (multi-tile grid scanning into dedicated local subfolders).
 - **Cloud Gemini & Local LLM Support**: Run agents on **Google AI Studio**, **Google Cloud Vertex AI (`global`)**, or **local OpenAI-compatible / LM Studio endpoints** (`http://127.0.0.1:1234`, e.g., `medgemma-1.5-4b-it`) with automatic served-model detection and zero cloud credentials required in local mode.
-- **Interactive Web Console (`openflexure-ui`)**: Live MJPEG/Snapshot camera viewport, compact manual X/Y/Z jog & autofocus pad, GFM Markdown chat with collapsible tool traces, **Captured Images** thumbnail browser with `#tag` filtering and full-resolution Lightbox popup, MCP process manager, and masked `.env` setup.
+- **Interactive Web Console (`openflexure-ui`)**: Live MJPEG/Snapshot camera viewport, compact manual X/Y/Z jog & autofocus pad, GFM Markdown chat with collapsible tool traces, **Captured Images** thumbnail browser (single-click selection, **Write Notes** with automatic `#hashtag` tagging & tag deletion, `#tag` filter bar, and double-click full-resolution Lightbox popup), MCP process manager, and masked `.env` setup.
 - **FastMCP Server (`openflexure-mcp`)**: Exposes **22 tools**, **3 resources** (`microscope://state`, `microscope://settings`, `microscope://logs`), and **3 guided prompts** over `stdio`, `sse`, and `streamable-http`.
-- **Typed Async Client & Privacy-First Capture Storage**: Full OpenFlexure v2.10.1 async SDK across 9 subsystems; defaults to volatile RAM capture (`OPENFLEXURE_SAVE_ON_MICROSCOPE=false`) so captures are saved only in your local folder alongside `.captures_metadata.json` tag records, plus an in-process **Mock Simulator** for hardware-free development.
+- **Typed Async Client & Privacy-First Capture Storage**: Full OpenFlexure v2.10.1 async SDK across 9 subsystems; defaults to volatile RAM capture (`OPENFLEXURE_SAVE_ON_MICROSCOPE=false`) so captures are saved only in your local folder alongside `.captures_metadata.json` tag and written-note records, plus an in-process **Mock Simulator** for hardware-free development.
 
 ---
 
@@ -75,7 +75,7 @@ Detailed guides and technical references are organized in the [`docs/`](./docs/)
 | :--- | :--- |
 | **[Architecture & Multi-Agent Design](docs/ARCHITECTURE.md)** | System Mermaid diagram, 3-agent ADK hierarchy, token-safe live stream vision, `LocalOpenAILlm` design, and repository layout. |
 | **[Configuration, Models & Hardware Setup](docs/CONFIGURATION.md)** | Full `.env` variable reference, Gemini / Vertex AI `global` routing, LM Studio / MedGemma 1.5 setup, Raspberry Pi 4 connection, and Mock Simulator modes. |
-| **[Web UI & Captured Images Gallery](docs/WEB_UI.md)** | Operator chat console, live MJPEG viewport, manual jog controls, readiness check, `#tag`-aware Captured Images browser & full-res Lightbox popup, and MCP manager. |
+| **[Web UI & Captured Images Gallery](docs/WEB_UI.md)** | Operator chat console, live MJPEG viewport, manual jog controls, readiness check, Captured Images browser, **Write Notes** (`#hashtag` auto-tagging & tag management), full-res Lightbox popup, and MCP manager. |
 | **[MCP Server & Tool Reference](docs/MCP_SERVER.md)** | `stdio` / `sse` / `streamable-http` usage, Claude Desktop & Cursor JSON config, all 22 MCP tools, 3 resources, and 3 prompts. |
 | **[Python SDK, Google ADK & Testing](docs/PYTHON_SDK_AND_ADK.md)** | CLI flags, async `OpenFlexureClient` examples, Google ADK Direct Tools & `McpToolset` code snippets, and `pytest` coverage details. |
 | **[OpenFlexure API v2.10.1 Spec](docs/openflexure-microscope-api-V2.10.1.yaml)** | Official OpenAPI 3 specification for OpenFlexure Microscope Server v2.10.1. |

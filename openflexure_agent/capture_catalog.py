@@ -36,8 +36,11 @@ def resolve_capture_dir(capture_dir: Optional[str] = None, create: bool = False)
     return folder
 
 
+_HASHTAG_RE = re.compile(r"(?<![\w/#])#([^\W_][\w-]*(?:\.[\w-]+)*)", flags=re.UNICODE)
+
+
 def normalize_tags(tags: Optional[Any]) -> List[str]:
-    """Normalize tags from a list or comma-separated string into a clean deduplicated list."""
+    """Normalize tags from a list or comma-separated string into a clean deduplicated list (without leading '#')."""
     if not tags:
         return []
     raw_items: List[str] = []
@@ -49,11 +52,20 @@ def normalize_tags(tags: Optional[Any]) -> List[str]:
                 raw_items.append(str(item).strip())
     seen = set()
     cleaned: List[str] = []
-    for t in raw_items:
+    for raw_t in raw_items:
+        t = raw_t.lstrip("#").strip()
         if t and t not in seen:
             seen.add(t)
             cleaned.append(t)
     return cleaned
+
+
+def extract_note_hashtags(notes: Optional[str]) -> List[str]:
+    """Extract '#word' hashtags from written notes into a normalized, deduplicated list of tag names."""
+    if not notes:
+        return []
+    matches = _HASHTAG_RE.findall(str(notes))
+    return normalize_tags(matches)
 
 
 def sanitize_capture_filename(
@@ -129,8 +141,9 @@ def record_capture_metadata(
     image_path: Path,
     tags: Optional[Any] = None,
     annotations: Optional[Dict[str, Any]] = None,
+    notes: Optional[str] = None,
 ) -> None:
-    """Persist tags and annotations for a saved capture inside `<base_dir>/.captures_metadata.json`."""
+    """Persist tags, annotations, and written notes for a saved capture inside `<base_dir>/.captures_metadata.json`."""
     try:
         resolved_base = base_dir.expanduser().resolve()
         resolved_img = image_path.expanduser().resolve()
@@ -143,14 +156,119 @@ def record_capture_metadata(
 
     try:
         entries = _load_metadata_index(base_dir)
+        existing = entries.get(rel_posix) if isinstance(entries.get(rel_posix), dict) else {}
+        preserved_notes = str(existing.get("notes") or "")
+        clean_notes = (
+            str(notes).replace("\r\n", "\n").replace("\x00", "").strip()
+            if notes is not None
+            else preserved_notes
+        )
+        if notes is not None:
+            clean_tags = normalize_tags(clean_tags + extract_note_hashtags(clean_notes))
         entries[rel_posix] = {
             "tags": clean_tags,
             "annotations": clean_annotations,
+            "notes": clean_notes,
             "updated_at": time.time(),
         }
         _save_metadata_index(base_dir, entries)
     except Exception:
         pass
+
+
+def update_capture_notes(
+    rel_path: str,
+    notes: Optional[str],
+    base_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Update or clear written user notes for an existing capture and attach any `#hashtag` words as tags."""
+    folder = (base_dir if base_dir is not None else resolve_capture_dir(create=False)).expanduser().resolve()
+    target_file = resolve_safe_capture_file(rel_path=rel_path, base_dir=folder)
+    rel_posix = target_file.relative_to(folder).as_posix()
+
+    clean_notes = str(notes or "").replace("\r\n", "\n").replace("\x00", "").strip()
+    note_hashtags = extract_note_hashtags(clean_notes)
+    entries = _load_metadata_index(folder)
+    existing = entries.get(rel_posix)
+
+    if isinstance(existing, dict):
+        existing_tags = normalize_tags(existing.get("tags")) if "tags" in existing else _extract_embedded_jpeg_tags(target_file)
+        annotations = dict(existing.get("annotations")) if isinstance(existing.get("annotations"), dict) else {}
+    else:
+        existing_tags = _extract_embedded_jpeg_tags(target_file)
+        annotations = {}
+
+    merged_tags = normalize_tags(existing_tags + note_hashtags)
+    updated_at = time.time()
+    entries[rel_posix] = {
+        "tags": merged_tags,
+        "annotations": annotations,
+        "notes": clean_notes,
+        "updated_at": updated_at,
+    }
+    _save_metadata_index(folder, entries)
+
+    return {
+        "path": rel_posix,
+        "name": target_file.name,
+        "tags": merged_tags,
+        "annotations": annotations,
+        "notes": clean_notes,
+        "updated_at": updated_at,
+    }
+
+
+def delete_capture_tag(
+    rel_path: str,
+    tag: str,
+    base_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Delete an attached tag from a capture in `<base_dir>/.captures_metadata.json`."""
+    folder = (base_dir if base_dir is not None else resolve_capture_dir(create=False)).expanduser().resolve()
+    target_file = resolve_safe_capture_file(rel_path=rel_path, base_dir=folder)
+    rel_posix = target_file.relative_to(folder).as_posix()
+
+    clean_target_tag = str(tag or "").strip().lstrip("#").strip()
+    entries = _load_metadata_index(folder)
+    existing = entries.get(rel_posix)
+
+    if isinstance(existing, dict):
+        existing_tags = normalize_tags(existing.get("tags")) if "tags" in existing else _extract_embedded_jpeg_tags(target_file)
+        annotations = dict(existing.get("annotations")) if isinstance(existing.get("annotations"), dict) else {}
+        current_notes = str(existing.get("notes") or "")
+    else:
+        existing_tags = _extract_embedded_jpeg_tags(target_file)
+        annotations = {}
+        current_notes = ""
+
+    remaining_tags = [t for t in existing_tags if t != clean_target_tag]
+
+    # If the deleted tag also appeared as `#tag` in saved notes, strip its '#' prefix so re-saving notes does not re-attach it
+    if clean_target_tag and current_notes:
+        current_notes = re.sub(
+            rf"(?<![\w/#])#({re.escape(clean_target_tag)})(?![\w-])",
+            r"\1",
+            current_notes,
+            flags=re.UNICODE,
+        )
+
+    updated_at = time.time()
+    entries[rel_posix] = {
+        "tags": remaining_tags,
+        "annotations": annotations,
+        "notes": current_notes,
+        "updated_at": updated_at,
+    }
+    _save_metadata_index(folder, entries)
+
+    return {
+        "path": rel_posix,
+        "name": target_file.name,
+        "tags": remaining_tags,
+        "annotations": annotations,
+        "notes": current_notes,
+        "updated_at": updated_at,
+    }
 
 
 def _extract_embedded_jpeg_tags(file_path: Path) -> List[str]:
@@ -220,12 +338,14 @@ def list_local_captures(base_dir: Optional[Path] = None) -> Dict[str, Any]:
             continue
 
         entry = meta_entries.get(rel_posix)
-        if isinstance(entry, dict) and "tags" in entry:
-            tags = normalize_tags(entry.get("tags"))
+        if isinstance(entry, dict):
+            tags = normalize_tags(entry.get("tags")) if "tags" in entry else _extract_embedded_jpeg_tags(file_path)
             annotations = entry.get("annotations") if isinstance(entry.get("annotations"), dict) else {}
+            notes = str(entry.get("notes") or "")
         else:
             tags = _extract_embedded_jpeg_tags(file_path)
             annotations = {}
+            notes = ""
 
         for t in tags:
             all_tags_set.add(t)
@@ -242,6 +362,7 @@ def list_local_captures(base_dir: Optional[Path] = None) -> Dict[str, Any]:
             "modified_at": st.st_mtime,
             "tags": tags,
             "annotations": annotations,
+            "notes": notes,
             "url": f"/api/captures/file?path={encoded_path}&v={mtime_ms}",
         })
 

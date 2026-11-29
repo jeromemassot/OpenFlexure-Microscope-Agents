@@ -20,11 +20,13 @@ from pydantic import BaseModel, Field
 from openflexure_agent.adk.agent import create_microscope_operator_agent
 from openflexure_agent.adk.local_llm import detect_local_endpoint_models, is_local_model
 from openflexure_agent.capture_catalog import (
+    delete_capture_tag,
     list_local_captures,
     normalize_tags,
     record_capture_metadata,
     resolve_safe_capture_file,
     safe_capture_dest_path,
+    update_capture_notes,
 )
 from openflexure_agent.client.api_client import OpenFlexureClient
 from openflexure_agent.config import Settings, get_settings, normalize_gemini_model, resolve_vertex_location
@@ -107,6 +109,16 @@ class AgentChatRequest(BaseModel):
 class MicroscopeActionRequest(BaseModel):
     action: str  # 'move', 'zero', 'autofocus', 'capture'
     params: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CaptureNotesUpdateRequest(BaseModel):
+    path: str = Field(..., min_length=1)
+    notes: str = Field(default="", max_length=50000)
+
+
+class CaptureTagDeleteRequest(BaseModel):
+    path: str = Field(..., min_length=1)
+    tag: str = Field(..., min_length=1, max_length=200)
 
 
 # --- Helper: Get API Client ---
@@ -622,10 +634,38 @@ async def run_self_test():
 
 @app.get("/api/captures/local")
 async def get_local_captures():
-    """List captured images stored in the user's configured capture folder with their attached tags."""
+    """List captured images stored in the user's configured capture folder with their attached tags and notes."""
     settings = get_settings()
     base_dir = Path(settings.default_capture_dir or "captures").expanduser()
     return list_local_captures(base_dir=base_dir)
+
+
+@app.post("/api/captures/notes")
+async def save_local_capture_notes(req: CaptureNotesUpdateRequest):
+    """Save or clear written user notes (and attach any `#hashtag` words as tags) in `.captures_metadata.json`."""
+    settings = get_settings()
+    base_dir = Path(settings.default_capture_dir or "captures").expanduser()
+    try:
+        updated = update_capture_notes(rel_path=req.path, notes=req.notes, base_dir=base_dir)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    return {"status": "saved", **updated}
+
+
+@app.post("/api/captures/tags/delete")
+async def remove_local_capture_tag(req: CaptureTagDeleteRequest):
+    """Delete an existing tag from a captured image in `.captures_metadata.json`."""
+    settings = get_settings()
+    base_dir = Path(settings.default_capture_dir or "captures").expanduser()
+    try:
+        updated = delete_capture_tag(rel_path=req.path, tag=req.tag, base_dir=base_dir)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    return {"status": "deleted", **updated}
 
 
 @app.get("/api/captures/file")

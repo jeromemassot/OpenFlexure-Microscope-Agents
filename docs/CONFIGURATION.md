@@ -12,7 +12,7 @@ Copy `.env.example` to `.env` at the repository root (or configure directly in t
 | :--- | :--- | :--- |
 | `OPENFLEXURE_BASE_URL` | `http://microscope.local:5000` | Base URL of the OpenFlexure HTTP server on Raspberry Pi 4. |
 | `OPENFLEXURE_MOCK_MODE` | `false` | Route client requests to the in-process simulated microscope (`true`/`false`). |
-| `OPENFLEXURE_DEFAULT_CAPTURE_DIR` | `captures` | Local directory where captured full-resolution images, scan tiles, and `.captures_metadata.json` tag records are saved. |
+| `OPENFLEXURE_DEFAULT_CAPTURE_DIR` | `captures` | Local directory where captured full-resolution images, scan tiles, and `.captures_metadata.json` tag & written-note records are saved. |
 | `OPENFLEXURE_SAVE_ON_MICROSCOPE` | `false` | Whether to also save captured images on the local microscope hardware (`true`/`false`). When `false` (default), single captures use volatile RAM capture (`POST /api/v2/actions/camera/ram-capture/`) so nothing is written to the microscope SD card (and no `'Microscope Storage Path'` is reported), while tile scans mark captures `temporary=True` and delete them from the microscope immediately after local download. |
 | `OPENFLEXURE_TIMEOUT_SECONDS` | `10.0` | Timeout (seconds) for standard HTTP requests. |
 | `OPENFLEXURE_ACTION_TIMEOUT_SECONDS` | `120.0` | Maximum polling timeout (seconds) for long-running hardware actions (moves, scans). |

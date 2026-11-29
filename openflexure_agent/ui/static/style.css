@@ -273,6 +273,21 @@ html.light #capture-lightbox-dialog {
   border-color: #cbd5e1 !important;
 }
 
+.capture-thumb-selected {
+  border-color: #2dd4bf !important;
+  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.28) !important;
+}
+
+html.light .capture-thumb-selected {
+  border-color: #0d9488 !important;
+  box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.25) !important;
+}
+
+html.light #capture-notes-card {
+  background-color: #ffffff !important;
+  border-color: #5eead4 !important;
+}
+
 /* ========================================================================= */
 /* Chat Markdown Content Typography (.markdown-content)                      */
 /* ========================================================================= */

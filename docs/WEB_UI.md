@@ -37,11 +37,12 @@ By default, Uvicorn watches `openflexure_agent/` and reloads backend code change
 - **6-Point Readiness Check**:
   - Collapsible diagnostic panel testing controller identity, live camera snapshot, stage telemetry, safe `±1000` step X-axis motion, sharpness evaluation, and gallery access.
 
-- **Captured Images Browser & Full-Resolution Lightbox Popup**:
+- **Captured Images Browser, Write Notes & Full-Resolution Lightbox Popup**:
   - Located directly beneath **Readiness Check** on the right sidebar.
-  - Automatically scans your configured `OPENFLEXURE_DEFAULT_CAPTURE_DIR` (including multi-tile scan subfolders) and displays responsive image thumbnails with file size, timestamp, subfolder badge, and **all attached `#tags`**.
+  - Automatically scans your configured `OPENFLEXURE_DEFAULT_CAPTURE_DIR` (including multi-tile scan subfolders) and displays responsive image thumbnails with file size, timestamp, subfolder badge, **attached `#tags`**, and a **`📝` note preview** whenever notes are saved.
   - Interactive **tag filter pills** appear automatically when tags are present so you can filter captures by tag.
-  - Clicking any thumbnail opens a **Full-Resolution Lightbox Popup** displaying the full-resolution image, pixel dimensions (`width × height`), attached tags, a **Download** button, and `◀ Prev` / `Next ▶` navigation (with `←`, `→`, and `Esc` keyboard shortcuts).
+  - **Single-clicking** a thumbnail selects the capture and reveals the **Write Notes** panel directly below the Captured Images viewer (single-clicking the selected thumbnail again unselects it). Inside **Write Notes**, you can inspect and delete attached `#tags`, and write, edit, or clear free-form notes (`Ctrl+Enter` or **Save Notes**) persisted alongside tags in `.captures_metadata.json` — any `#hashtag` words in the notes are automatically added as tags on the capture.
+  - **Double-clicking** a thumbnail opens the **Full-Resolution Lightbox Popup** displaying the high-resolution image, pixel dimensions (`width × height`), attached tags and notes, a **Download** button, and `◀ Prev` / `Next ▶` navigation (with `←`, `→`, and `Esc` keyboard shortcuts).
 
 ---
 

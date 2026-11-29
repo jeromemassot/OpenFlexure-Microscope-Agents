@@ -31,7 +31,7 @@ flowchart TD
     subgraph ClientLayer["Core Client & Storage Layer"]
         OFClient["OpenFlexure Async Client - 9 Subsystems & Action Polling (client)"]
         Readiness["6-Point Hardware Readiness Diagnostics (client.readiness)"]
-        LocalStore["Local Capture Folder & Tag Catalog (capture_catalog / .captures_metadata.json)"]
+        LocalStore["Local Capture Folder, Tags & Notes Catalog (capture_catalog / .captures_metadata.json)"]
     end
 
     subgraph Backends["Microscope Hardware & Simulation Layer"]
@@ -45,7 +45,7 @@ flowchart TD
     FastAPIUI -->|"Auto-Detect Local Models"| LocalLLM
     FastAPIUI -->|"Start / Stop / Logs"| MCPMgr
     FastAPIUI -->|"Manual Jog, Stream Proxy & Self-Test"| OFClient
-    FastAPIUI <-->|"Thumbnails, Tags & Full-Res Images"| LocalStore
+    FastAPIUI <-->|"Thumbnails, Tags, Notes & Full-Res Images"| LocalStore
     CLI --> ADK
     CLI --> OFClient
 
@@ -100,7 +100,7 @@ The system uses **Google Agent Development Kit (ADK)** to coordinate a hierarchi
 - **Typed Async Client (`openflexure_agent.client`)**: Covers 9 OpenFlexure HTTP API v2.10.1 subsystems (`stage`, `camera`, `autofocus`, `mapping`, `scan`, `captures`, `storage`, `zipbuilder`, `system`) with automatic `/api/v2/actions/{task_id}` polling, cache-busted live snapshot acquisition, MJPEG stream frame extraction, and 6-point readiness diagnostics.
 - **Privacy-First Capture Storage (`openflexure_agent.capture_catalog`)**:
   - When `OPENFLEXURE_SAVE_ON_MICROSCOPE=false` (default), single captures execute in volatile RAM (`POST /api/v2/actions/camera/ram-capture/`) so nothing is written to the microscope SD card, and tile scans immediately delete temporary device captures after local download.
-  - Persists capture tags and annotations locally in `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/.captures_metadata.json` with path-traversal-safe read/write helpers.
+  - Persists capture tags, written user notes (with automatic `#hashtag` tag extraction and per-tag deletion), and annotations locally in `<OPENFLEXURE_DEFAULT_CAPTURE_DIR>/.captures_metadata.json` with path-traversal-safe read/write helpers.
 
 ---
 
@@ -108,6 +108,9 @@ The system uses **Google Agent Development Kit (ADK)** to coordinate a hierarchi
 
 ```text
 OpenFlexure-Microscope-Agents/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                               # Multi-OS Ruff, doc-link & Pytest CI pipeline
 ├── docs/
 │   ├── ARCHITECTURE.md                          # System architecture, multi-agent & vision design
 │   ├── CONFIGURATION.md                         # .env reference, Gemini/Local LLM & RPi setup
@@ -115,7 +118,7 @@ OpenFlexure-Microscope-Agents/
 │   ├── MCP_SERVER.md                            # MCP transports, host config & 22-tool catalog
 │   ├── PYTHON_SDK_AND_ADK.md                    # CLI, Python client, ADK examples & pytest suite
 │   ├── SECURITY.md                              # Vulnerability reporting & lab security policy
-│   ├── WEB_UI.md                                # Dashboard console, gallery & lightbox guide
+│   ├── WEB_UI.md                                # Dashboard console, gallery, notes & lightbox guide
 │   └── openflexure-microscope-api-V2.10.1.yaml  # OpenFlexure HTTP API v2.10.1 OpenAPI spec
 ├── openflexure_agent/
 │   ├── adk/                                     # Google ADK 3-agent team, local LLM adapter & tools
@@ -140,14 +143,16 @@ OpenFlexure-Microscope-Agents/
 │   │   └── server.py
 │   ├── mock/                                    # Hardware-free FastAPI OpenFlexure v2.10.1 simulator
 │   │   └── mock_server.py
-│   ├── ui/                                      # FastAPI Web UI backend, gallery API, MCP manager & SPA
+│   ├── ui/                                      # FastAPI Web UI backend, gallery/notes API & SPA
 │   │   ├── app.py
 │   │   ├── mcp_manager.py
 │   │   ├── static/                              # Frontend JS, CSS & SVG favicon
 │   │   └── templates/                           # Tailwind CSS dashboard HTML template
-│   ├── capture_catalog.py                       # Local capture tag persistence & path-safe serving
+│   ├── capture_catalog.py                       # Local capture tag/notes persistence & path-safe serving
 │   ├── cli.py                                   # Unified CLI entry points
 │   └── config.py                                # Pydantic Settings & .env synchronization
+├── public/
+│   └── openflexure-agents-banner.jpg            # README architecture overview banner
 ├── tests/                                       # Async pytest suite (client, mock, MCP, ADK, Web UI)
 ├── .env.example
 ├── LICENSE                                      # Dual MIT OR Apache-2.0 license

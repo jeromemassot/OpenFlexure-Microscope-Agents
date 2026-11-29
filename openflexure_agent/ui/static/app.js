@@ -35,6 +35,11 @@ let selectedCaptureTagFilter = null;
 let capturesFolded = false;
 let lastCapturesFingerprint = "";
 let activeLightboxIndex = -1;
+let selectedCapturePath = null;
+let captureNotesDirty = false;
+let unsavedCaptureNotesDrafts = {};
+let isSavingCaptureNotes = false;
+let captureDeselectTimer = null;
 
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
@@ -1495,7 +1500,7 @@ async function loadCapturedImages(silent = false) {
 
     const fingerprint = JSON.stringify({
       folder: data.folder_resolved,
-      items: (data.captures || []).map((c) => [c.path, c.modified_at, c.tags]),
+      items: (data.captures || []).map((c) => [c.path, c.modified_at, c.tags, c.notes || ""]),
     });
 
     if (silent && fingerprint === lastCapturesFingerprint) {
@@ -1510,7 +1515,13 @@ async function loadCapturedImages(silent = false) {
       selectedCaptureTagFilter = null;
     }
 
+    if (selectedCapturePath && !capturedImagesList.some((c) => c.path === selectedCapturePath)) {
+      selectedCapturePath = null;
+      captureNotesDirty = false;
+    }
+
     renderCapturedImagesGrid();
+    syncCaptureNotesPanel(false);
   } catch (err) {
     const grid = document.getElementById("captures-grid");
     if (grid && lastCapturesFingerprint === "") {
@@ -1563,8 +1574,10 @@ function renderCapturedImagesGrid() {
     }
   }
 
+  const hintEl = document.getElementById("captures-interaction-hint");
   const visibleItems = getFilteredCaptures();
   if (visibleItems.length === 0) {
+    if (hintEl) hintEl.classList.add("hidden");
     const folderLabel = document.getElementById("captures-folder-badge")?.textContent || "captures";
     grid.innerHTML = `
       <div class="col-span-full py-6 px-4 text-center rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400">
@@ -1574,9 +1587,13 @@ function renderCapturedImagesGrid() {
     return;
   }
 
+  if (hintEl) hintEl.classList.remove("hidden");
+
   grid.innerHTML = visibleItems
     .map((item, idx) => {
+      const isSelected = selectedCapturePath === item.path;
       const tags = Array.isArray(item.tags) ? item.tags : [];
+      const noteText = (item.notes || "").trim();
       const tagsHtml =
         tags.length > 0
           ? `<div class="flex flex-wrap gap-1 mt-1.5">
@@ -1589,15 +1606,24 @@ function renderCapturedImagesGrid() {
             </div>`
           : `<div class="text-[10px] text-slate-500 italic mt-1">No tags</div>`;
 
+      const notesPreviewHtml = noteText
+        ? `<div class="mt-1.5 text-[10px] text-teal-300 bg-teal-950/40 border border-teal-800/40 rounded-md px-1.5 py-0.5 truncate" title="${escapeHtml(noteText)}">📝 ${escapeHtml(noteText)}</div>`
+        : "";
+
+      const selectedBadge = isSelected
+        ? `<span class="px-1.5 py-0.5 rounded bg-teal-500 text-[9px] font-semibold text-slate-950 shadow shrink-0">✓ Selected</span>`
+        : "";
+
       const subfolderPill = item.subfolder
-        ? `<span class="px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-amber-300 border border-amber-500/30 truncate max-w-[85%]" title="Subfolder: ${escapeHtml(item.subfolder)}">📁 ${escapeHtml(item.subfolder)}</span>`
+        ? `<span class="px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-amber-300 border border-amber-500/30 truncate max-w-[75%]" title="Subfolder: ${escapeHtml(item.subfolder)}">📁 ${escapeHtml(item.subfolder)}</span>`
         : "";
 
       return `
         <div
-          onclick="openCaptureLightbox(${idx})"
-          class="capture-thumb-card group cursor-pointer rounded-xl bg-slate-950 border border-slate-800 hover:border-teal-500/60 overflow-hidden flex flex-col transition shadow-sm"
-          title="Click to view full-resolution image (${escapeHtml(item.path)})"
+          onclick="handleCaptureCardClick(event, ${idx})"
+          ondblclick="handleCaptureCardDblClick(event, ${idx})"
+          class="capture-thumb-card select-none group cursor-pointer rounded-xl bg-slate-950 border ${isSelected ? "capture-thumb-selected border-teal-400" : "border-slate-800 hover:border-teal-500/60"} overflow-hidden flex flex-col transition shadow-sm"
+          title="${isSelected ? "Single-click to unselect" : "Single-click to select &amp; write notes"} • Double-click for high-res popup (${escapeHtml(item.path)})"
         >
           <div class="relative aspect-video bg-black overflow-hidden">
             <img
@@ -1606,11 +1632,19 @@ function renderCapturedImagesGrid() {
               loading="lazy"
               class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
             />
-            <div class="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none">
-              ${subfolderPill || "<span></span>"}
-              <span class="p-1 rounded-md bg-black/70 text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity">
+            <div class="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none">
+              <div class="flex items-center gap-1 min-w-0">
+                ${selectedBadge}
+                ${subfolderPill}
+              </div>
+              <button
+                type="button"
+                onclick="event.stopPropagation(); openCaptureLightbox(${idx});"
+                title="Open high-resolution popup"
+                class="pointer-events-auto p-1 rounded-md bg-black/70 hover:bg-black/90 text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+              >
                 <i data-lucide="maximize-2" class="w-3 h-3 text-teal-300"></i>
-              </span>
+              </button>
             </div>
           </div>
           <div class="p-2 flex-1 flex flex-col justify-between min-w-0">
@@ -1621,7 +1655,10 @@ function renderCapturedImagesGrid() {
                 <span>${escapeHtml(formatCaptureTimestamp(item.modified_at))}</span>
               </div>
             </div>
-            ${tagsHtml}
+            <div>
+              ${tagsHtml}
+              ${notesPreviewHtml}
+            </div>
           </div>
         </div>
       `;
@@ -1630,6 +1667,365 @@ function renderCapturedImagesGrid() {
 
   if (window.lucide) {
     window.lucide.createIcons();
+  }
+}
+
+function getSelectedCaptureItem() {
+  if (!selectedCapturePath) return null;
+  return capturedImagesList.find((c) => c.path === selectedCapturePath) || null;
+}
+
+function updateCaptureNotesStatusBadge(mode) {
+  const badge = document.getElementById("capture-notes-status");
+  if (!badge) return;
+
+  if (mode === "saving") {
+    badge.className = "text-[10px] bg-amber-950/80 border border-amber-700/60 text-amber-300 px-2 py-0.5 rounded-full font-mono";
+    badge.textContent = "Saving...";
+  } else if (mode === "dirty") {
+    badge.className = "text-[10px] bg-amber-950/80 border border-amber-700/60 text-amber-300 px-2 py-0.5 rounded-full font-mono";
+    badge.textContent = "Unsaved changes";
+  } else if (mode === "saved_just_now") {
+    badge.className = "text-[10px] bg-emerald-950/80 border border-emerald-700/60 text-emerald-300 px-2 py-0.5 rounded-full font-mono";
+    badge.textContent = "✓ Notes saved";
+  } else if (mode === "has_notes") {
+    badge.className = "text-[10px] bg-teal-950/80 border border-teal-700/60 text-teal-300 px-2 py-0.5 rounded-full font-mono";
+    badge.textContent = "Saved";
+  } else if (mode === "error") {
+    badge.className = "text-[10px] bg-rose-950/80 border border-rose-700/60 text-rose-300 px-2 py-0.5 rounded-full font-mono";
+    badge.textContent = "Save error";
+  } else {
+    badge.className = "text-[10px] bg-slate-800 border border-slate-700 text-slate-400 px-2 py-0.5 rounded-full font-mono";
+    badge.textContent = "No notes yet";
+  }
+}
+
+function handleCaptureCardClick(event, filteredIndex) {
+  // Ignore the 2nd+ click of a multi-click sequence (handled by ondblclick)
+  if (event && event.detail > 1) return;
+
+  const visibleItems = getFilteredCaptures();
+  if (!visibleItems || filteredIndex < 0 || filteredIndex >= visibleItems.length) return;
+  const targetItem = visibleItems[filteredIndex];
+
+  if (captureDeselectTimer) {
+    clearTimeout(captureDeselectTimer);
+    captureDeselectTimer = null;
+  }
+
+  // Single-clicking an already-selected capture unselects it (deferred briefly so double-clicking a selected card opens the popup cleanly)
+  if (selectedCapturePath === targetItem.path) {
+    captureDeselectTimer = setTimeout(() => {
+      captureDeselectTimer = null;
+      if (selectedCapturePath === targetItem.path) {
+        deselectCapture();
+      }
+    }, 200);
+    return;
+  }
+
+  selectCaptureByIndex(filteredIndex);
+}
+
+function handleCaptureCardDblClick(event, filteredIndex) {
+  if (captureDeselectTimer) {
+    clearTimeout(captureDeselectTimer);
+    captureDeselectTimer = null;
+  }
+  const visibleItems = getFilteredCaptures();
+  if (visibleItems && filteredIndex >= 0 && filteredIndex < visibleItems.length) {
+    if (selectedCapturePath !== visibleItems[filteredIndex].path) {
+      selectCaptureByIndex(filteredIndex);
+    }
+  }
+  openCaptureLightbox(filteredIndex);
+}
+
+function selectCaptureByIndex(filteredIndex) {
+  const visibleItems = getFilteredCaptures();
+  if (!visibleItems || filteredIndex < 0 || filteredIndex >= visibleItems.length) return;
+
+  const nextItem = visibleItems[filteredIndex];
+  const textarea = document.getElementById("capture-notes-textarea");
+
+  // Preserve any unsaved draft on the previously selected capture before switching
+  if (selectedCapturePath && captureNotesDirty && textarea) {
+    unsavedCaptureNotesDrafts[selectedCapturePath] = textarea.value;
+  }
+
+  const selectionChanged = selectedCapturePath !== nextItem.path;
+  selectedCapturePath = nextItem.path;
+
+  renderCapturedImagesGrid();
+  syncCaptureNotesPanel(selectionChanged);
+
+  if (selectionChanged) {
+    const notesCard = document.getElementById("capture-notes-card");
+    if (notesCard && typeof notesCard.scrollIntoView === "function") {
+      notesCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+}
+
+function deselectCapture() {
+  const textarea = document.getElementById("capture-notes-textarea");
+  if (selectedCapturePath && captureNotesDirty && textarea) {
+    unsavedCaptureNotesDrafts[selectedCapturePath] = textarea.value;
+  }
+  selectedCapturePath = null;
+  captureNotesDirty = false;
+  syncCaptureNotesPanel(false);
+  renderCapturedImagesGrid();
+}
+
+function recomputeAllCaptureTags() {
+  const tagSet = new Set();
+  for (const c of capturedImagesList) {
+    if (Array.isArray(c.tags)) {
+      for (const t of c.tags) {
+        if (t) tagSet.add(t);
+      }
+    }
+  }
+  allCaptureTags = Array.from(tagSet).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  if (selectedCaptureTagFilter && !allCaptureTags.includes(selectedCaptureTagFilter)) {
+    selectedCaptureTagFilter = null;
+  }
+}
+
+function renderSelectedCaptureTags(item) {
+  const container = document.getElementById("capture-notes-tags-list");
+  if (!container) return;
+
+  const tags = item && Array.isArray(item.tags) ? item.tags : [];
+  if (tags.length === 0) {
+    container.innerHTML = `<span class="text-[11px] text-slate-500 italic">No tags attached yet — include <code class="font-mono text-teal-400">#hashtag</code> words in notes to add tags.</span>`;
+    return;
+  }
+
+  container.innerHTML = tags
+    .map(
+      (tag, idx) => `
+      <span class="capture-tag-chip inline-flex items-center gap-1 pr-1">
+        <span title="Tag: ${escapeHtml(tag)}">#${escapeHtml(tag)}</span>
+        <button
+          type="button"
+          onclick="removeSelectedCaptureTagByIndex(${idx})"
+          title="Delete tag #${escapeHtml(tag)}"
+          aria-label="Delete tag ${escapeHtml(tag)}"
+          class="ml-0.5 rounded-full px-1 py-0.2 hover:bg-rose-500/30 text-teal-200 hover:text-rose-300 transition leading-none font-sans font-bold"
+        >✕</button>
+      </span>
+    `
+    )
+    .join("");
+}
+
+async function removeSelectedCaptureTagByIndex(tagIndex) {
+  const item = getSelectedCaptureItem();
+  if (!item || !Array.isArray(item.tags) || tagIndex < 0 || tagIndex >= item.tags.length) return;
+
+  const tagToRemove = item.tags[tagIndex];
+  const textarea = document.getElementById("capture-notes-textarea");
+
+  try {
+    const res = await fetch("/api/captures/tags/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: item.path,
+        tag: tagToRemove,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const updated = await res.json();
+    item.tags = Array.isArray(updated.tags) ? updated.tags : [];
+    const previousSavedNotes = item.notes || "";
+    item.notes = updated.notes || "";
+
+    // If the user has an active draft in the textarea containing `#<tagToRemove>`, strip its '#' prefix in the draft too
+    if (textarea) {
+      const escapedTag = tagToRemove.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const draftTagRegex = new RegExp(`(^|[\\s(\\[{,;])#(${escapedTag})(?![\\w-])`, "g");
+      if (captureNotesDirty) {
+        const nextDraft = textarea.value.replace(draftTagRegex, "$1$2");
+        textarea.value = nextDraft;
+        unsavedCaptureNotesDrafts[item.path] = nextDraft;
+        captureNotesDirty = nextDraft !== item.notes;
+      } else if (previousSavedNotes !== item.notes) {
+        textarea.value = item.notes;
+      }
+    }
+
+    recomputeAllCaptureTags();
+    lastCapturesFingerprint = JSON.stringify({
+      folder: document.getElementById("captures-folder-badge")?.title || "",
+      items: capturedImagesList.map((c) => [c.path, c.modified_at, c.tags, c.notes || ""]),
+    });
+
+    renderSelectedCaptureTags(item);
+    renderCapturedImagesGrid();
+    if (activeLightboxIndex >= 0) {
+      openCaptureLightbox(activeLightboxIndex);
+    }
+  } catch (err) {
+    console.error("Failed to delete capture tag:", err);
+    updateCaptureNotesStatusBadge("error");
+  }
+}
+
+function syncCaptureNotesPanel(forcePopulate = false) {
+  const card = document.getElementById("capture-notes-card");
+  const filenameEl = document.getElementById("capture-notes-filename");
+  const textarea = document.getElementById("capture-notes-textarea");
+  if (!card) return;
+
+  const item = getSelectedCaptureItem();
+  if (!item) {
+    card.classList.add("hidden");
+    return;
+  }
+
+  card.classList.remove("hidden");
+  if (filenameEl) {
+    filenameEl.textContent = item.subfolder ? `${item.subfolder}/${item.name}` : item.name;
+    filenameEl.title = item.path;
+  }
+
+  renderSelectedCaptureTags(item);
+
+  if (textarea) {
+    const savedNotes = item.notes || "";
+    const hasDraft = Object.prototype.hasOwnProperty.call(unsavedCaptureNotesDrafts, item.path);
+    if (forcePopulate) {
+      textarea.value = hasDraft ? unsavedCaptureNotesDrafts[item.path] : savedNotes;
+      captureNotesDirty = hasDraft && unsavedCaptureNotesDrafts[item.path] !== savedNotes;
+    } else if (!captureNotesDirty && document.activeElement !== textarea) {
+      textarea.value = savedNotes;
+    }
+
+    if (captureNotesDirty) {
+      updateCaptureNotesStatusBadge("dirty");
+    } else if (savedNotes.trim()) {
+      updateCaptureNotesStatusBadge("has_notes");
+    } else {
+      updateCaptureNotesStatusBadge("empty");
+    }
+  }
+
+  if (window.lucide) {
+    window.lucide.createIcons();
+  }
+}
+
+function onCaptureNotesInput() {
+  const item = getSelectedCaptureItem();
+  const textarea = document.getElementById("capture-notes-textarea");
+  if (!item || !textarea) return;
+
+  const savedNotes = item.notes || "";
+  const currentVal = textarea.value;
+  if (currentVal !== savedNotes) {
+    captureNotesDirty = true;
+    unsavedCaptureNotesDrafts[item.path] = currentVal;
+    updateCaptureNotesStatusBadge("dirty");
+  } else {
+    captureNotesDirty = false;
+    delete unsavedCaptureNotesDrafts[item.path];
+    updateCaptureNotesStatusBadge(savedNotes.trim() ? "has_notes" : "empty");
+  }
+}
+
+function onCaptureNotesKeydown(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    saveSelectedCaptureNotes();
+  }
+}
+
+async function saveSelectedCaptureNotes() {
+  if (isSavingCaptureNotes) return;
+  const item = getSelectedCaptureItem();
+  const textarea = document.getElementById("capture-notes-textarea");
+  const saveBtn = document.getElementById("btn-save-capture-notes");
+  if (!item || !textarea) return;
+
+  isSavingCaptureNotes = true;
+  if (saveBtn) saveBtn.disabled = true;
+  updateCaptureNotesStatusBadge("saving");
+
+  try {
+    const res = await fetch("/api/captures/notes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: item.path,
+        notes: textarea.value,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const saved = await res.json();
+    const cleanedNotes = saved.notes || "";
+
+    item.notes = cleanedNotes;
+    if (Array.isArray(saved.tags)) {
+      item.tags = saved.tags;
+    }
+    textarea.value = cleanedNotes;
+    captureNotesDirty = false;
+    delete unsavedCaptureNotesDrafts[item.path];
+
+    recomputeAllCaptureTags();
+    lastCapturesFingerprint = JSON.stringify({
+      folder: document.getElementById("captures-folder-badge")?.title || "",
+      items: capturedImagesList.map((c) => [c.path, c.modified_at, c.tags, c.notes || ""]),
+    });
+
+    updateCaptureNotesStatusBadge(cleanedNotes ? "saved_just_now" : "empty");
+    renderSelectedCaptureTags(item);
+    renderCapturedImagesGrid();
+    renderLightboxNotes(item);
+  } catch (err) {
+    console.error("Failed to save capture notes:", err);
+    updateCaptureNotesStatusBadge("error");
+  } finally {
+    isSavingCaptureNotes = false;
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
+async function clearSelectedCaptureNotes() {
+  const textarea = document.getElementById("capture-notes-textarea");
+  if (!textarea) return;
+  textarea.value = "";
+  onCaptureNotesInput();
+  await saveSelectedCaptureNotes();
+}
+
+function openSelectedCaptureLightbox() {
+  const item = getSelectedCaptureItem();
+  if (!item) return;
+  const visibleItems = getFilteredCaptures();
+  const idx = visibleItems.findIndex((c) => c.path === item.path);
+  if (idx >= 0) {
+    openCaptureLightbox(idx);
+  }
+}
+
+function renderLightboxNotes(item) {
+  const notesContainer = document.getElementById("lightbox-notes-container");
+  if (!notesContainer) return;
+  const noteText = (item && item.notes ? item.notes : "").trim();
+  if (noteText) {
+    notesContainer.classList.remove("hidden");
+    notesContainer.innerHTML = `<span class="text-teal-400 font-semibold mr-1.5">📝 Notes:</span>${escapeHtml(noteText)}`;
+  } else {
+    notesContainer.classList.add("hidden");
+    notesContainer.innerHTML = "";
   }
 }
 
@@ -1676,6 +2072,8 @@ function openCaptureLightbox(filteredIndex) {
       tagsContainer.innerHTML = `<span class="text-slate-500 italic">No tags attached to this capture</span>`;
     }
   }
+
+  renderLightboxNotes(item);
 
   if (prevBtn) prevBtn.disabled = filteredIndex <= 0;
   if (nextBtn) nextBtn.disabled = filteredIndex >= visibleItems.length - 1;
