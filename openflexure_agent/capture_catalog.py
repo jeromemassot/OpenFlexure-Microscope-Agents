@@ -392,3 +392,38 @@ def resolve_safe_capture_file(rel_path: str, base_dir: Optional[Path] = None) ->
         raise FileNotFoundError(f"Capture image not found: {rel_path}")
 
     return candidate
+
+
+def delete_local_capture(rel_path: str, base_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Delete a captured image file inside the configured capture folder, remove its metadata entry, and prune empty subfolders."""
+    folder = (base_dir if base_dir is not None else resolve_capture_dir(create=False)).expanduser().resolve()
+    target_file = resolve_safe_capture_file(rel_path=rel_path, base_dir=folder)
+    rel_posix = target_file.relative_to(folder).as_posix()
+
+    target_file.unlink()
+
+    entries = _load_metadata_index(folder)
+    if rel_posix in entries:
+        entries.pop(rel_posix, None)
+        _save_metadata_index(folder, entries)
+
+    # Prune now-empty parent subfolder(s) up to (but never including) the root capture folder
+    deleted_folders: List[str] = []
+    parent = target_file.parent
+    while parent != folder and parent.is_relative_to(folder):
+        try:
+            if any(parent.iterdir()):
+                break
+            rel_folder = parent.relative_to(folder).as_posix()
+            parent.rmdir()
+            deleted_folders.append(rel_folder)
+        except OSError:
+            break
+        parent = parent.parent
+
+    return {
+        "path": rel_posix,
+        "name": target_file.name,
+        "deleted": True,
+        "deleted_folders": deleted_folders,
+    }

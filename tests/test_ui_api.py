@@ -1,7 +1,5 @@
 """Tests for OpenFlexure Web UI API."""
 
-from pathlib import Path
-
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -9,25 +7,27 @@ from openflexure_agent.ui.app import app
 
 
 @pytest.fixture(autouse=True)
-def preserve_env_file():
+def preserve_env_file(tmp_path, monkeypatch):
     import os
 
     from dotenv import load_dotenv
 
     import openflexure_agent.config as cfg_mod
 
-    env_path = Path(".env")
-    original = env_path.read_text(encoding="utf-8") if env_path.exists() else None
     original_environ = os.environ.copy()
+    monkeypatch.chdir(tmp_path)
 
     for key in list(os.environ.keys()):
         if key.startswith(("OPENFLEXURE_", "GOOGLE_", "GEMINI_", "LOCAL_LLM_")) or key == "DEFAULT_GEMINI_MODEL":
             os.environ.pop(key, None)
 
+    env_path = tmp_path / ".env"
+    test_captures_dir = tmp_path / "test_captures"
     env_path.write_text(
         "OPENFLEXURE_BASE_URL=http://127.0.0.1:5000\n"
         "OPENFLEXURE_MOCK_MODE=true\n"
-        "OPENFLEXURE_SAVE_ON_MICROSCOPE=false\n",
+        "OPENFLEXURE_SAVE_ON_MICROSCOPE=false\n"
+        f"OPENFLEXURE_DEFAULT_CAPTURE_DIR={test_captures_dir}\n",
         encoding="utf-8",
     )
     load_dotenv(dotenv_path=env_path, override=True)
@@ -39,13 +39,7 @@ def preserve_env_file():
     finally:
         os.environ.clear()
         os.environ.update(original_environ)
-        if original is not None:
-            env_path.write_text(original, encoding="utf-8")
-            cfg_mod._last_env_mtime = env_path.stat().st_mtime
-        else:
-            if env_path.exists():
-                env_path.unlink()
-            cfg_mod._last_env_mtime = None
+        cfg_mod._last_env_mtime = None
         cfg_mod.get_settings.cache_clear()
 
 
@@ -549,6 +543,8 @@ async def test_captured_images_gallery_and_popup_file_endpoint(ui_client, tmp_pa
     assert 'ondblclick="handleCaptureCardDblClick(event,' in js_resp.text
     assert "deselectCapture()" in js_resp.text
     assert "removeSelectedCaptureTagByIndex(" in js_resp.text
+    assert "deleteCaptureByIndex(" in js_resp.text
+    assert 'data-lucide="trash-2"' in js_resp.text
 
     gallery_dir = tmp_path / "gallery_captures"
     await ui_client.post(
@@ -728,5 +724,43 @@ async def test_captured_images_gallery_and_popup_file_endpoint(ui_client, tmp_pa
     # Ensure path traversal is rejected
     traversal_resp = await ui_client.get("/api/captures/file", params={"path": "../../.env"})
     assert traversal_resp.status_code in (403, 404)
+
+    # Delete capture files via POST /api/captures/delete and confirm metadata cleanup
+    del_traversal = await ui_client.post("/api/captures/delete", json={"path": "../../.env"})
+    assert del_traversal.status_code in (403, 404)
+
+    del_missing = await ui_client.post("/api/captures/delete", json={"path": "does_not_exist.jpeg"})
+    assert del_missing.status_code == 404
+
+    del_cap_resp = await ui_client.post("/api/captures/delete", json={"path": "tagged_blood_smear.jpeg"})
+    assert del_cap_resp.status_code == 200
+    assert del_cap_resp.json()["status"] == "deleted"
+    assert not (gallery_dir / "tagged_blood_smear.jpeg").exists()
+
+    meta_after_del = json.loads((gallery_dir / METADATA_FILENAME).read_text(encoding="utf-8"))
+    assert "tagged_blood_smear.jpeg" not in meta_after_del["captures"]
+
+    gallery_after_del = (await ui_client.get("/api/captures/local")).json()
+    assert gallery_after_del["count"] == 1
+    assert [c["name"] for c in gallery_after_del["captures"]] == ["untagged_overview.jpeg"]
+
+    # Deleting the last image inside a subfolder automatically removes the empty subfolder(s), never the root capture dir
+    nested_dir = gallery_dir / "scan_batch" / "sub_tile"
+    nested_dir.mkdir(parents=True)
+    nested_img = nested_dir / "tile_001.jpeg"
+    nested_img.write_bytes(file_resp.content)
+    nested_del_resp = await ui_client.post("/api/captures/delete", json={"path": "scan_batch/sub_tile/tile_001.jpeg"})
+    assert nested_del_resp.status_code == 200
+    assert not nested_img.exists()
+    assert not nested_dir.exists()
+    assert not (gallery_dir / "scan_batch").exists()
+    assert gallery_dir.exists()
+    assert nested_del_resp.json()["deleted_folders"] == ["scan_batch/sub_tile", "scan_batch"]
+
+    # Deleting the last image in the root capture dir leaves the root capture dir itself intact
+    root_last_del = await ui_client.post("/api/captures/delete", json={"path": "untagged_overview.jpeg"})
+    assert root_last_del.status_code == 200
+    assert root_last_del.json()["deleted_folders"] == []
+    assert gallery_dir.exists()
 
 

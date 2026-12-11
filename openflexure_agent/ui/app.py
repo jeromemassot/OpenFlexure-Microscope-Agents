@@ -21,6 +21,7 @@ from openflexure_agent.adk.agent import create_microscope_operator_agent
 from openflexure_agent.adk.local_llm import detect_local_endpoint_models, is_local_model
 from openflexure_agent.capture_catalog import (
     delete_capture_tag,
+    delete_local_capture,
     list_local_captures,
     normalize_tags,
     record_capture_metadata,
@@ -84,6 +85,11 @@ class LocalLLMDetectRequest(BaseModel):
     base_url: Optional[str] = None
 
 
+class MicroscopeConnectionTestRequest(BaseModel):
+    base_url: Optional[str] = None
+    mock_mode: Optional[bool] = None
+
+
 class CredentialVerifyRequest(BaseModel):
     google_api_key: Optional[str] = None
     google_genai_use_vertexai: bool = False
@@ -119,6 +125,10 @@ class CaptureNotesUpdateRequest(BaseModel):
 class CaptureTagDeleteRequest(BaseModel):
     path: str = Field(..., min_length=1)
     tag: str = Field(..., min_length=1, max_length=200)
+
+
+class CaptureDeleteRequest(BaseModel):
+    path: str = Field(..., min_length=1)
 
 
 # --- Helper: Get API Client ---
@@ -195,17 +205,35 @@ async def update_env_settings(req: EnvUpdateRequest):
 
 
 @app.post("/api/env/test-connection")
-async def test_microscope_connection():
-    """Ping the configured microscope URL and test hardware communication."""
-    client = get_client()
+async def test_microscope_connection(req: Optional[MicroscopeConnectionTestRequest] = None):
+    """Ping the specified (or configured) microscope URL and test hardware communication."""
+    current = get_settings()
+    target_url = (
+        req.base_url.strip()
+        if (req and req.base_url and req.base_url.strip())
+        else current.base_url
+    )
+    target_mock = req.mock_mode if (req and req.mock_mode is not None) else current.mock_mode
+    probe_settings = current.model_copy(update={"base_url": target_url, "mock_mode": target_mock})
+    client = OpenFlexureClient(settings=probe_settings)
     start = time.monotonic()
     try:
         desc = await client.system.get_thing_description()
+        version = desc.get("version")
+        if not version:
+            try:
+                cfg = await client.system.get_configuration()
+                stage_cfg = cfg.get("stage") if isinstance(cfg, dict) else None
+                if isinstance(stage_cfg, dict):
+                    version = stage_cfg.get("firmware") or stage_cfg.get("board")
+            except Exception:
+                version = None
         latency = round((time.monotonic() - start) * 1000, 1)
         return {
             "online": True,
-            "version": desc.get("version", "unknown"),
-            "title": desc.get("title", "OpenFlexure Microscope"),
+            "mock_mode": target_mock,
+            "version": str(version or "v2"),
+            "title": desc.get("title") or "OpenFlexure Microscope",
             "latency_ms": latency,
             "url": client.base_url,
         }
@@ -213,6 +241,7 @@ async def test_microscope_connection():
         latency = round((time.monotonic() - start) * 1000, 1)
         return {
             "online": False,
+            "mock_mode": target_mock,
             "error": str(e),
             "latency_ms": latency,
             "url": client.base_url,
@@ -668,6 +697,20 @@ async def remove_local_capture_tag(req: CaptureTagDeleteRequest):
     return {"status": "deleted", **updated}
 
 
+@app.post("/api/captures/delete")
+async def remove_local_capture_file(req: CaptureDeleteRequest):
+    """Delete a captured image file from the configured capture folder and clean up its metadata."""
+    settings = get_settings()
+    base_dir = Path(settings.default_capture_dir or "captures").expanduser()
+    try:
+        removed = delete_local_capture(rel_path=req.path, base_dir=base_dir)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    return {"status": "deleted", **removed}
+
+
 @app.get("/api/captures/file")
 async def get_local_capture_file(path: str):
     """Serve a full-resolution captured image file from the user's configured capture folder."""
@@ -767,10 +810,11 @@ async def chat_with_agent(req: AgentChatRequest):
         }
 
     session_id = req.session_id or "default_session"
+    hw_tag = f"{settings.base_url}_{'mock' if settings.mock_mode else 'hw'}"
     runner_key = (
-        f"{model_name}_{settings.local_llm_base_url}_{'mcp' if req.use_mcp else 'direct'}"
+        f"{model_name}_{settings.local_llm_base_url}_{'mcp' if req.use_mcp else 'direct'}_{hw_tag}"
         if using_local
-        else f"{model_name}_{'mcp' if req.use_mcp else 'direct'}"
+        else f"{model_name}_{'mcp' if req.use_mcp else 'direct'}_{hw_tag}"
     )
 
     try:

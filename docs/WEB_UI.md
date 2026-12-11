@@ -42,6 +42,7 @@ By default, Uvicorn watches `openflexure_agent/` and reloads backend code change
   - Automatically scans your configured `OPENFLEXURE_DEFAULT_CAPTURE_DIR` (including multi-tile scan subfolders) and displays responsive image thumbnails with file size, timestamp, subfolder badge, **attached `#tags`**, and a **`📝` note preview** whenever notes are saved.
   - Interactive **tag filter pills** appear automatically when tags are present so you can filter captures by tag.
   - **Single-clicking** a thumbnail selects the capture and reveals the **Write Notes** panel directly below the Captured Images viewer (single-clicking the selected thumbnail again unselects it). Inside **Write Notes**, you can inspect and delete attached `#tags`, and write, edit, or clear free-form notes (`Ctrl+Enter` or **Save Notes**) persisted alongside tags in `.captures_metadata.json` — any `#hashtag` words in the notes are automatically added as tags on the capture.
+  - Hovering over a thumbnail reveals a **trashcan icon** on the top-left corner to delete the image (and its tags/notes metadata) from your captures folder, automatically removing any subfolder that becomes empty, and an **expand icon** on the top-right corner to open the high-resolution popup.
   - **Double-clicking** a thumbnail opens the **Full-Resolution Lightbox Popup** displaying the high-resolution image, pixel dimensions (`width × height`), attached tags and notes, a **Download** button, and `◀ Prev` / `Next ▶` navigation (with `←`, `→`, and `Esc` keyboard shortcuts).
 
 ---

@@ -20,7 +20,22 @@ class OpenFlexureDirectTools:
     """Provides direct Python tool functions compatible with Google ADK Agents."""
 
     def __init__(self, client: Optional[OpenFlexureClient] = None):
-        self.client = client or OpenFlexureClient()
+        self._explicit_client = client is not None
+        self._client = client or OpenFlexureClient()
+
+    @property
+    def client(self) -> OpenFlexureClient:
+        """Return active OpenFlexureClient, automatically refreshing if .env hardware settings changed."""
+        if not self._explicit_client:
+            cfg = get_settings()
+            cur_base = cfg.base_url.rstrip("/")
+            if self._client.base_url != cur_base or self._client.settings.mock_mode != cfg.mock_mode:
+                self._client = OpenFlexureClient(settings=cfg)
+        return self._client
+
+    @client.setter
+    def client(self, value: OpenFlexureClient) -> None:
+        self._client = value
 
     def _get_base_capture_dir(self) -> Path:
         """Resolve the configured base capture directory from settings (.env)."""

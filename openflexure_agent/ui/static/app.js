@@ -421,6 +421,7 @@ async function loadSettings() {
     updateModelBadge(resolvedModel);
 
     currentMicroscopeBaseUrl = data.base_url || "http://microscope.local:5000";
+    currentMicroscopeMockMode = !!data.mock_mode;
     initCameraFeed();
 
     if (data.google_genai_use_vertexai) {
@@ -595,14 +596,31 @@ async function verifyCredentials(manual = true) {
 
 async function testConnection() {
   const resultSpan = document.getElementById("test-conn-result");
-  resultSpan.innerHTML = '<span class="text-amber-400">Pinging microscope...</span>';
+  const urlInput = document.getElementById("cfg-base-url");
+  const mockInput = document.getElementById("cfg-mock-mode");
+  const formUrl = urlInput ? urlInput.value.trim() : "";
+  const formMock = mockInput ? !!mockInput.checked : false;
+
+  resultSpan.innerHTML = `<span class="text-amber-400">Pinging ${formMock ? "mock simulator" : "microscope hardware"}...</span>`;
 
   try {
-    const res = await fetch("/api/env/test-connection", { method: "POST" });
+    const res = await fetch("/api/env/test-connection", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: formUrl || null,
+        mock_mode: formMock,
+      }),
+    });
     const data = await res.json();
 
     if (data.online) {
-      resultSpan.innerHTML = `<span class="text-emerald-400 font-medium">✓ Online (${escapeHtml(data.title)} v${escapeHtml(data.version)}, ${escapeHtml(data.latency_ms)}ms)</span>`;
+      const unsavedHint =
+        (formMock !== currentMicroscopeMockMode ||
+          (formUrl && formUrl.replace(/\/+$/, "") !== (currentMicroscopeBaseUrl || "").replace(/\/+$/, "")))
+          ? ' — click "Save Configuration to .env" below to apply'
+          : "";
+      resultSpan.innerHTML = `<span class="text-emerald-400 font-medium">✓ Online (${escapeHtml(data.title)} — ${escapeHtml(data.version)}, ${escapeHtml(data.latency_ms)}ms)${escapeHtml(unsavedHint)}</span>`;
     } else {
       resultSpan.innerHTML = `<span class="text-rose-400 font-medium">✕ Offline: ${escapeHtml(data.error || "Cannot reach host")} (${escapeHtml(data.latency_ms)}ms)</span>`;
     }
@@ -785,12 +803,13 @@ async function runMicroscopeSelfTest(automatic = false) {
 }
 
 let currentMicroscopeBaseUrl = "http://microscope.local:5000";
+let currentMicroscopeMockMode = false;
 let cameraMode = "stream"; // "stream" | "snapshot"
 let streamFallbackToProxy = false;
 let streamReconnectTimer = null;
 
 function getStreamUrl() {
-  if (streamFallbackToProxy) {
+  if (currentMicroscopeMockMode || streamFallbackToProxy) {
     return "/api/microscope/stream?t=" + Date.now();
   }
   const base = (currentMicroscopeBaseUrl || "http://microscope.local:5000").replace(/\/+$/, "");
@@ -1634,12 +1653,23 @@ function renderCapturedImagesGrid() {
             />
             <div class="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none">
               <div class="flex items-center gap-1 min-w-0">
+                <button
+                  type="button"
+                  onclick="event.stopPropagation(); deleteCaptureByIndex(${idx});"
+                  ondblclick="event.stopPropagation();"
+                  title="Delete image (${escapeHtml(item.name)})"
+                  aria-label="Delete image ${escapeHtml(item.name)}"
+                  class="pointer-events-auto p-1 rounded-md bg-black/70 hover:bg-rose-600/90 text-rose-400 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                >
+                  <i data-lucide="trash-2" class="w-3 h-3"></i>
+                </button>
                 ${selectedBadge}
                 ${subfolderPill}
               </div>
               <button
                 type="button"
                 onclick="event.stopPropagation(); openCaptureLightbox(${idx});"
+                ondblclick="event.stopPropagation();"
                 title="Open high-resolution popup"
                 class="pointer-events-auto p-1 rounded-md bg-black/70 hover:bg-black/90 text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
               >
@@ -2004,6 +2034,64 @@ async function clearSelectedCaptureNotes() {
   textarea.value = "";
   onCaptureNotesInput();
   await saveSelectedCaptureNotes();
+}
+
+async function deleteCaptureByIndex(filteredIndex) {
+  const visibleItems = getFilteredCaptures();
+  if (!visibleItems || filteredIndex < 0 || filteredIndex >= visibleItems.length) return;
+
+  const item = visibleItems[filteredIndex];
+  if (!window.confirm(`Delete "${item.name}" from the captures folder? This cannot be undone.`)) {
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/captures/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: item.path }),
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    // Cancel any pending deselect timer and clear selection/drafts if the deleted image was selected
+    if (captureDeselectTimer) {
+      clearTimeout(captureDeselectTimer);
+      captureDeselectTimer = null;
+    }
+    delete unsavedCaptureNotesDrafts[item.path];
+
+    const wasSelected = selectedCapturePath === item.path;
+    if (wasSelected) {
+      selectedCapturePath = null;
+      captureNotesDirty = false;
+    }
+
+    capturedImagesList = capturedImagesList.filter((c) => c.path !== item.path);
+    recomputeAllCaptureTags();
+
+    const countBadge = document.getElementById("captures-count-badge");
+    if (countBadge) {
+      const total = capturedImagesList.length;
+      countBadge.textContent = `${total} image${total === 1 ? "" : "s"}`;
+    }
+
+    lastCapturesFingerprint = JSON.stringify({
+      folder: document.getElementById("captures-folder-badge")?.title || "",
+      items: capturedImagesList.map((c) => [c.path, c.modified_at, c.tags, c.notes || ""]),
+    });
+
+    if (activeLightboxIndex >= 0) {
+      closeCaptureLightbox();
+    }
+
+    renderCapturedImagesGrid();
+    syncCaptureNotesPanel(false);
+  } catch (err) {
+    console.error("Failed to delete capture:", err);
+    window.alert(`Failed to delete "${item.name}": ${err.message}`);
+  }
 }
 
 function openSelectedCaptureLightbox() {
