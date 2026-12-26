@@ -735,13 +735,13 @@ async function runMicroscopeSelfTest(automatic = false) {
   isSelfTesting = true;
 
   const btn = document.getElementById("btn-self-test");
-  const icon = document.getElementById("self-test-icon");
+  const spinner = document.getElementById("self-test-spinner");
   const scoreBadge = document.getElementById("self-test-score");
   const checklist = document.getElementById("self-test-checklist");
   const summary = document.getElementById("self-test-summary");
 
   if (btn) btn.disabled = true;
-  if (icon) icon.classList.add("animate-spin");
+  if (spinner) spinner.classList.add("animate-spin");
   toggleReadinessFold(false);
   if (scoreBadge) {
     scoreBadge.className = "text-[10px] bg-amber-950/80 border border-amber-700/50 text-amber-300 px-2 py-0.5 rounded-full font-mono animate-pulse";
@@ -797,8 +797,12 @@ async function runMicroscopeSelfTest(automatic = false) {
     }
   } finally {
     isSelfTesting = false;
-    if (btn) btn.disabled = false;
-    if (icon) icon.classList.remove("animate-spin");
+    const curBtn = document.getElementById("btn-self-test");
+    const curSpinner = document.getElementById("self-test-spinner");
+    const curIcon = document.getElementById("self-test-icon");
+    if (curBtn) curBtn.disabled = false;
+    if (curSpinner) curSpinner.classList.remove("animate-spin");
+    if (curIcon) curIcon.classList.remove("animate-spin");
   }
 }
 
@@ -1518,10 +1522,10 @@ function setCaptureTagFilter(tag) {
 async function loadCapturedImages(silent = false) {
   const folderBadge = document.getElementById("captures-folder-badge");
   const countBadge = document.getElementById("captures-count-badge");
-  const refreshIcon = document.getElementById("captures-refresh-icon");
+  const refreshSpinner = document.getElementById("captures-refresh-spinner");
 
-  if (!silent && refreshIcon) {
-    refreshIcon.classList.add("animate-spin");
+  if (!silent && refreshSpinner) {
+    refreshSpinner.classList.add("animate-spin");
   }
 
   try {
@@ -1591,8 +1595,13 @@ async function loadCapturedImages(silent = false) {
       console.error("Failed to load captured images:", err);
     }
   } finally {
-    if (!silent && refreshIcon) {
-      setTimeout(() => refreshIcon.classList.remove("animate-spin"), 250);
+    if (!silent) {
+      setTimeout(() => {
+        const curSpinner = document.getElementById("captures-refresh-spinner");
+        const curIcon = document.getElementById("captures-refresh-icon");
+        if (curSpinner) curSpinner.classList.remove("animate-spin");
+        if (curIcon) curIcon.classList.remove("animate-spin");
+      }, 250);
     }
   }
 }
