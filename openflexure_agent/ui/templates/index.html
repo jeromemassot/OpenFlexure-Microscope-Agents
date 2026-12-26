@@ -333,7 +333,9 @@
             <div class="flex items-center space-x-2">
               <span id="self-test-score" class="text-[10px] bg-slate-800 border border-slate-700 text-slate-400 px-2 py-0.5 rounded-full font-mono">Not Tested</span>
               <button type="button" onclick="event.stopPropagation(); runMicroscopeSelfTest();" id="btn-self-test" title="Run readiness test" class="text-xs text-teal-300 hover:text-teal-200 flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-teal-950/60 hover:bg-teal-900/80 border border-teal-700/50 transition font-medium">
-                <i data-lucide="play" id="self-test-icon" class="w-3 h-3 text-teal-400"></i>
+                <span id="self-test-spinner" class="inline-flex items-center">
+                  <i data-lucide="play" id="self-test-icon" class="w-3 h-3 text-teal-400"></i>
+                </span>
                 <span>Test</span>
               </button>
               <button type="button" onclick="event.stopPropagation(); toggleReadinessFold();" id="self-test-fold-btn" title="Fold / Unfold" class="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition">
@@ -367,7 +369,9 @@
             <div class="flex items-center space-x-2 shrink-0">
               <span id="captures-count-badge" class="text-[10px] bg-slate-800 border border-slate-700 text-slate-300 px-2 py-0.5 rounded-full font-mono">0 images</span>
               <button type="button" onclick="event.stopPropagation(); loadCapturedImages(false);" id="btn-refresh-captures" title="Refresh captured images folder" class="text-xs text-slate-300 hover:text-teal-300 flex items-center space-x-1 px-2 py-1 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/60 transition font-medium">
-                <i data-lucide="refresh-cw" id="captures-refresh-icon" class="w-3 h-3"></i>
+                <span id="captures-refresh-spinner" class="inline-flex items-center">
+                  <i data-lucide="refresh-cw" id="captures-refresh-icon" class="w-3 h-3"></i>
+                </span>
                 <span>Refresh</span>
               </button>
               <button type="button" onclick="event.stopPropagation(); toggleCapturesFold();" id="captures-fold-btn" title="Fold / Unfold" class="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition">
