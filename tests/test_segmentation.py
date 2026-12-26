@@ -14,6 +14,7 @@ from openflexure_agent.mcp.server import create_mcp_server
 from openflexure_agent.mock.mock_server import create_mock_app
 from openflexure_agent.ui.app import app as ui_app
 from openflexure_agent.vision.segmentation import (
+    SegmentationEngine,
     SegmentationInstance,
     SegmentationResult,
     _sanitize_prompt_slug,
@@ -174,3 +175,48 @@ def test_ui_vision_segment_preview_and_save_endpoints(tmp_path, monkeypatch):
             assert save_data["saved_locally"] is True
             assert "segmentation" in save_data["tags"]
             assert Path(save_data["local_path"]).exists()
+
+            # Invalid preview_id format must be rejected with 400
+            bad_prev = client.get("/api/vision/preview/not-a-valid-id")
+            assert bad_prev.status_code == 400
+            bad_save = client.post("/api/vision/save", json={"preview_id": "not-a-valid-id"})
+            assert bad_save.status_code == 400
+
+
+def test_deduplicate_candidates_suppresses_tile_overlap():
+    cands = [
+        {"box": [10.0, 10.0, 50.0, 50.0], "score": 0.90, "area": 1600, "offset": (0, 0), "mask": None},
+        {"box": [12.0, 12.0, 48.0, 48.0], "score": 0.75, "area": 1296, "offset": (0, 0), "mask": None},
+        {"box": [100.0, 100.0, 140.0, 140.0], "score": 0.85, "area": 1600, "offset": (0, 0), "mask": None},
+    ]
+    kept = SegmentationEngine._deduplicate_candidates(cands)
+    assert len(kept) == 2
+    assert kept[0]["score"] == 0.90
+    assert kept[1]["score"] == 0.85
+
+
+def test_update_env_preserves_segmentation_and_hf_settings(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HF_TOKEN", "hf_test_secret_value")
+    monkeypatch.setenv("SEGMENTATION_MODEL_ID", "facebook/sam3")
+    monkeypatch.setenv("SEGMENTATION_THRESHOLD", "0.25")
+
+    from openflexure_agent.config import get_settings
+
+    get_settings.cache_clear()
+    with TestClient(ui_app) as client:
+        resp = client.post(
+            "/api/env",
+            json={
+                "base_url": "http://microscope.local:5000",
+                "mock_mode": True,
+                "default_capture_dir": str(tmp_path),
+            },
+        )
+        assert resp.status_code == 200
+
+    written = env_file.read_text(encoding="utf-8")
+    assert "HF_TOKEN=hf_test_secret_value" in written
+    assert "SEGMENTATION_MODEL_ID=facebook/sam3" in written
+    assert "SEGMENTATION_THRESHOLD=0.25" in written
