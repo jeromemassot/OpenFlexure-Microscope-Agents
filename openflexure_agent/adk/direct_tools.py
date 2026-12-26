@@ -550,6 +550,63 @@ class OpenFlexureDirectTools:
         except Exception as e:
             return self._offline_error("inspect_microscope_field", e)
 
+    async def segment_microscope_image(
+        self,
+        prompt: str,
+        image_path: Optional[str] = None,
+        capture_id: Optional[str] = None,
+        threshold: Optional[float] = None,
+        highlight_mode: str = "overlay",
+    ) -> Dict[str, Any]:
+        """Segment and count objects matching a text concept (e.g. 'blood cell', 'cell nucleus') using SAM 3.
+
+        Acquires a fresh live camera snapshot if neither `image_path` nor `capture_id` is provided.
+        Generates an in-memory annotated overlay preview (returns `preview_id` and attaches the image
+        for visual inspection) WITHOUT saving to disk. Call `save_segmented_image(preview_id)` only
+        if the user asks to save the segmented image.
+
+        Args:
+            prompt: Text description of the target object or structure to segment (e.g. 'blood cell', 'cell nucleus').
+            image_path: Optional local capture path (relative to capture folder or absolute path inside it).
+            capture_id: Optional existing capture UUID on the microscope.
+            threshold: Optional detection confidence threshold (0.0 to 1.0, default from settings).
+            highlight_mode: Visualization style: 'overlay' (fill + contour), 'contours' (outlines only), or 'masks' (filled masks).
+        """
+        try:
+            from openflexure_agent.vision.segmentation import segment_image_source
+
+            save_dir = self._get_base_capture_dir()
+            return await segment_image_source(
+                client=self.client,
+                save_dir=save_dir,
+                prompt=prompt,
+                image_path=image_path,
+                capture_id=capture_id,
+                threshold=threshold,
+                highlight_mode=highlight_mode,
+            )
+        except Exception as e:
+            return self._offline_error("segment_microscope_image", e)
+
+    async def save_segmented_image(
+        self,
+        preview_id: str,
+        filename: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Save a previously generated segmentation preview (`preview_id`) to the local capture directory with the 'segmentation' tag.
+
+        Args:
+            preview_id: The `preview_id` returned by `segment_microscope_image`.
+            filename: Optional target filename (without extension). Defaults to the suggested segmentation filename.
+        """
+        try:
+            from openflexure_agent.vision.segmentation import save_preview_to_captures
+
+            save_dir = self._get_base_capture_dir()
+            return save_preview_to_captures(preview_id=preview_id, save_dir=save_dir, filename=filename)
+        except Exception as e:
+            return self._offline_error("save_segmented_image", e)
+
 
 def get_all_direct_tools(client: Optional[OpenFlexureClient] = None) -> List[Callable]:
     """Get all direct Python tool functions ready to pass into Google ADK Agent(tools=[...])."""
@@ -571,4 +628,6 @@ def get_all_direct_tools(client: Optional[OpenFlexureClient] = None) -> List[Cal
         tools.get_microscope_logs,
         tools.test_microscope_readiness,
         tools.inspect_microscope_field,
+        tools.segment_microscope_image,
+        tools.save_segmented_image,
     ]

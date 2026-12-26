@@ -514,6 +514,56 @@ def create_mcp_server(client: Optional[OpenFlexureClient] = None) -> MCPServer:
             "message": "The live microscope frame has been attached as a visual image in this turn for direct pixel inspection.",
         }
 
+    @server.tool()
+    async def segment_microscope_image(
+        prompt: str,
+        image_path: Optional[str] = None,
+        capture_id: Optional[str] = None,
+        threshold: Optional[float] = None,
+        highlight_mode: str = "overlay",
+    ) -> Dict[str, Any]:
+        """Segment and count objects matching a text concept (e.g. 'blood cell', 'cell nucleus') using SAM 3.
+
+        Acquires a fresh live camera snapshot if neither `image_path` nor `capture_id` is provided.
+        Generates an in-memory annotated overlay preview (`preview_id`) WITHOUT saving to disk.
+        Call `save_segmented_image(preview_id)` only if the user asks to save the segmented image.
+
+        Args:
+            prompt: Text description of the target object or structure to segment (e.g. 'blood cell', 'cell nucleus').
+            image_path: Optional local capture path (relative to capture folder or absolute path inside it).
+            capture_id: Optional existing capture UUID on the microscope.
+            threshold: Optional detection confidence threshold (0.0 to 1.0).
+            highlight_mode: Visualization style: 'overlay', 'contours', or 'masks'.
+        """
+        from openflexure_agent.vision.segmentation import segment_image_source
+
+        save_dir = _get_base_capture_dir(api_client)
+        return await segment_image_source(
+            client=api_client,
+            save_dir=save_dir,
+            prompt=prompt,
+            image_path=image_path,
+            capture_id=capture_id,
+            threshold=threshold,
+            highlight_mode=highlight_mode,
+        )
+
+    @server.tool()
+    async def save_segmented_image(
+        preview_id: str,
+        filename: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Save a previously generated segmentation preview (`preview_id`) to the local capture directory with the 'segmentation' tag.
+
+        Args:
+            preview_id: The `preview_id` returned by `segment_microscope_image`.
+            filename: Optional target filename (without extension).
+        """
+        from openflexure_agent.vision.segmentation import save_preview_to_captures
+
+        save_dir = _get_base_capture_dir(api_client)
+        return save_preview_to_captures(preview_id=preview_id, save_dir=save_dir, filename=filename)
+
     # =========================================================================
     # Resources
     # =========================================================================
