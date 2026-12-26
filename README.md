@@ -30,6 +30,23 @@ Connects an OpenFlexure microscope on a **Raspberry Pi 4** (or the built-in hard
 
 ---
 
+## Enrichments (`enriched` Branch)
+
+This branch adds **open-vocabulary object segmentation** powered by **Meta SAM 3 (`facebook/sam3`)** so users and AI agents can count dense objects (e.g., `"blood cell"`) and highlight subcellular structures (e.g., `"cell nucleus"`):
+
+- **SAM 3 Vision Engine (`openflexure_agent.vision`)**:
+  - **Promptable Concept Segmentation**: Accepts natural-language prompts (`overlay`, `contours`, or `masks` highlight modes) and returns exact instance counts, confidence scores, bounding boxes, pixel areas, and centroids.
+  - **Auto-Tiled Dense Inference**: Automatically switches to a 3×3 overlapping tile grid with giant-cluster filtering and IoU/containment deduplication when a crowded microscopy FOV would otherwise collapse into a single mask.
+  - **In-Memory Previews & Deferred Save**: Segmented overlays are cached in memory (`GET /api/vision/preview/{preview_id}`) and displayed immediately in the chat UI without writing to disk. Images are only persisted to `OPENFLEXURE_DEFAULT_CAPTURE_DIR` (automatically tagged `segmentation` + the prompt) when you click **Save to Captures** (`POST /api/vision/save`) or ask the agent to save (`save_segmented_image`).
+- **Dual-Surface Integration**:
+  - **ADK & MCP Tools**: Exposes `segment_microscope_image` and `save_segmented_image` to both `microscope_operator` / `medical_assistant` and external MCP clients.
+  - **Web UI Controls**: Adds a **Segment FOV** bar under the Live Camera Stream, **Segment** buttons in the Capture Notes and Lightbox views, and inline segmented previews with one-click **Save to Captures** inside the chat stream.
+- **Vision Dependencies & Configuration**:
+  - Install optional vision packages with `pip install -e ".[vision]"` (on Windows with an NVIDIA GPU, pass `--extra-index-url https://download.pytorch.org/whl/cu128` to install CUDA-enabled PyTorch).
+  - Configure `SEGMENTATION_MODEL_ID`, `SEGMENTATION_DEVICE` (`auto`, `cuda`, `cpu`), `SEGMENTATION_THRESHOLD`, `SEGMENTATION_MASK_THRESHOLD`, and `HF_TOKEN` in `.env`.
+
+---
+
 ## Quickstart
 
 ### 1. Install
