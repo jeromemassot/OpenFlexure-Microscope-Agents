@@ -25,6 +25,7 @@ from openflexure_agent.capture_catalog import (
     list_local_captures,
     normalize_tags,
     record_capture_metadata,
+    resolve_capture_dir,
     resolve_safe_capture_file,
     safe_capture_dest_path,
     update_capture_notes,
@@ -129,6 +130,19 @@ class CaptureTagDeleteRequest(BaseModel):
 
 class CaptureDeleteRequest(BaseModel):
     path: str = Field(..., min_length=1)
+
+
+class SegmentationRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=200)
+    image_path: Optional[str] = None
+    capture_id: Optional[str] = None
+    threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    highlight_mode: Literal["overlay", "contours", "masks"] = Field(default="overlay")
+
+
+class SegmentationSaveRequest(BaseModel):
+    preview_id: str = Field(..., min_length=1, max_length=100)
+    filename: Optional[str] = None
 
 
 # --- Helper: Get API Client ---
@@ -731,6 +745,69 @@ async def get_local_capture_file(path: str):
     )
 
 
+@app.post("/api/vision/segment")
+async def segment_image_endpoint(req: SegmentationRequest):
+    """Run SAM 3 promptable object segmentation on a live snapshot or local capture."""
+    from openflexure_agent.vision.segmentation import segment_image_source
+
+    client = get_client()
+    save_dir = resolve_capture_dir(create=True)
+    try:
+        result = await segment_image_source(
+            client=client,
+            save_dir=save_dir,
+            prompt=req.prompt,
+            image_path=req.image_path,
+            capture_id=req.capture_id,
+            threshold=req.threshold,
+            highlight_mode=req.highlight_mode,
+        )
+        return result
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Segmentation failed: {str(e)}") from e
+    finally:
+        await client.aclose()
+
+
+@app.get("/api/vision/preview/{preview_id}")
+async def get_segmentation_preview(preview_id: str):
+    """Serve an unsaved in-memory segmentation overlay JPEG preview."""
+    from openflexure_agent.vision.segmentation import get_preview_bytes
+
+    img_bytes = get_preview_bytes(preview_id)
+    if img_bytes is None:
+        raise HTTPException(status_code=404, detail="Segmentation preview not found or expired.")
+    return Response(content=img_bytes, media_type="image/jpeg")
+
+
+@app.post("/api/vision/save")
+async def save_segmentation_preview(req: SegmentationSaveRequest):
+    """Persist an in-memory segmentation preview to the configured capture directory."""
+    from openflexure_agent.vision.segmentation import save_preview_to_captures
+
+    save_dir = resolve_capture_dir(create=True)
+    try:
+        return save_preview_to_captures(
+            preview_id=req.preview_id,
+            save_dir=save_dir,
+            filename=req.filename,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save segmented image: {str(e)}") from e
+
+
 # --- 4. Google ADK Agent Console ---
 
 _VISUAL_PROMPT_KEYWORDS = (
@@ -924,6 +1001,14 @@ async def chat_with_agent(req: AgentChatRequest):
                     cleaned[k] = _sanitize_tool_payload(v)
                 else:
                     cleaned[k] = v
+            if cleaned.get("local_path") and not cleaned.get("gallery_path"):
+                try:
+                    base_dir = resolve_capture_dir(create=False).expanduser().resolve()
+                    lp = Path(str(cleaned["local_path"])).expanduser().resolve()
+                    if lp.is_relative_to(base_dir) and lp.is_file():
+                        cleaned["gallery_path"] = lp.relative_to(base_dir).as_posix()
+                except Exception:
+                    pass
             return cleaned
 
         async for event in runner.run_async(

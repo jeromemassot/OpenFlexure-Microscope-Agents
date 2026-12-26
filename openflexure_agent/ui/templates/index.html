@@ -229,6 +229,40 @@
               <button onclick="handleStreamRefresh()" class="mt-2 px-2.5 py-1 bg-teal-500/20 text-teal-300 border border-teal-500/40 rounded-lg text-xs hover:bg-teal-500/30">Retry Now</button>
             </div>
           </div>
+
+          <!-- Dedicated SAM 3 Object Segmentation Bar -->
+          <div class="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
+            <div class="flex items-center space-x-1.5 text-[11px] font-semibold text-slate-300 shrink-0">
+              <i data-lucide="scan-search" class="w-3.5 h-3.5 text-teal-400"></i>
+              <span>Segment</span>
+            </div>
+            <input
+              type="text"
+              id="live-segment-prompt"
+              value="blood cell"
+              placeholder="e.g., blood cell, cell nucleus"
+              onkeydown="if (event.key === 'Enter') { event.preventDefault(); runLiveSegmentation(); }"
+              class="flex-1 min-w-[140px] bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-teal-500"
+            />
+            <select
+              id="live-segment-mode"
+              title="Highlight style"
+              class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-teal-500"
+            >
+              <option value="overlay">Overlay</option>
+              <option value="contours">Contours</option>
+              <option value="masks">Masks</option>
+            </select>
+            <button
+              type="button"
+              id="btn-live-segment"
+              onclick="runLiveSegmentation()"
+              class="px-3 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold flex items-center space-x-1.5 transition disabled:opacity-50"
+            >
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              <span>Segment FOV</span>
+            </button>
+          </div>
         </div>
 
         <!-- Merged Stage Position & Manual Jog Controls -->
@@ -410,6 +444,10 @@
 
             <div class="flex items-center space-x-1.5 shrink-0">
               <span id="capture-notes-status" class="text-[10px] bg-slate-800 border border-slate-700 text-slate-400 px-2 py-0.5 rounded-full font-mono">No notes yet</span>
+              <button type="button" onclick="runCaptureSegmentation()" title="Segment objects in this capture (SAM 3)" class="px-2 py-1 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/30 text-teal-300 text-[10px] font-semibold flex items-center space-x-1 transition">
+                <i data-lucide="scan-search" class="w-3 h-3"></i>
+                <span>Segment</span>
+              </button>
               <button type="button" onclick="openSelectedCaptureLightbox()" title="Open high-resolution popup" class="p-1 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition">
                 <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
               </button>
@@ -825,6 +863,10 @@
           </button>
           <button type="button" id="lightbox-next-btn" onclick="navigateCaptureLightbox(1)" title="Next image (→)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition disabled:opacity-40">
             Next ▶
+          </button>
+          <button type="button" onclick="runLightboxSegmentation()" title="Segment objects in this image (SAM 3)" class="px-3 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold flex items-center space-x-1.5 transition">
+            <i data-lucide="scan-search" class="w-3.5 h-3.5"></i>
+            <span>Segment</span>
           </button>
           <a id="lightbox-download-link" href="#" download class="px-3 py-1.5 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 border border-teal-500/40 text-teal-300 text-xs font-semibold flex items-center space-x-1.5 transition">
             <i data-lucide="download" class="w-3.5 h-3.5"></i>

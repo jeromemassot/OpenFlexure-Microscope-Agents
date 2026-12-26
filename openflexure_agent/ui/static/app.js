@@ -1243,6 +1243,42 @@ async function handleChatSubmit(e) {
       `;
     }
 
+    let inlineImagesHtml = "";
+    if (data.tool_calls && data.tool_calls.length > 0) {
+      const seenImageUrls = new Set();
+      const imageCards = [];
+      for (const tc of data.tool_calls) {
+        if (tc.type !== "response" || !tc.response) continue;
+        const previewUrl = tc.response.preview_url ? String(tc.response.preview_url) : "";
+        const gPath = tc.response.gallery_path ? String(tc.response.gallery_path) : "";
+        const imgUrl = previewUrl || (gPath ? `/api/captures/file?path=${encodeURIComponent(gPath)}` : "");
+        if (!imgUrl || seenImageUrls.has(imgUrl)) continue;
+        seenImageUrls.add(imgUrl);
+        const countBadge = typeof tc.response.count === "number"
+          ? `<span class="px-2 py-0.5 rounded-full bg-teal-500/20 border border-teal-500/40 text-teal-300 text-[10px] font-mono">${tc.response.count} detected (${escapeHtml(tc.response.prompt || "object")})</span>`
+          : "";
+        const saveBtn = (tc.response.preview_id && !tc.response.saved_locally)
+          ? `<button type="button" onclick="saveSegmentedPreview('${escapeHtml(tc.response.preview_id)}', this)" class="px-2.5 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-semibold transition shrink-0">Save to Captures</button>`
+          : "";
+        const labelText = tc.response.filename || tc.response.suggested_filename || gPath || "Segmented Preview";
+        imageCards.push(`
+          <div class="my-2.5 rounded-xl overflow-hidden border border-slate-800 bg-slate-950/90">
+            <div class="px-3 py-1.5 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+              <span class="font-mono text-slate-300 truncate">${escapeHtml(labelText)}</span>
+              <div class="flex items-center gap-2 shrink-0">
+                ${countBadge}
+                ${saveBtn}
+              </div>
+            </div>
+            <a href="${imgUrl}" target="_blank" rel="noopener" class="block bg-black">
+              <img src="${imgUrl}" alt="Tool output image" class="max-h-72 w-full object-contain mx-auto" />
+            </a>
+          </div>
+        `);
+      }
+      inlineImagesHtml = imageCards.join("");
+    }
+
     const activeAuthorLabel = getAgentAuthorLabel(data.agent_author);
     const agentHtml = `
       <div class="flex space-x-3 max-w-full">
@@ -1255,6 +1291,7 @@ async function handleChatSubmit(e) {
             <span class="text-[10px] text-slate-500 font-mono">${escapeHtml(data.model_used || currentModel)}</span>
           </div>
           ${toolCallsHtml}
+          ${inlineImagesHtml}
           <div class="markdown-content break-words">${formatMarkdown(data.response)}</div>
         </div>
       </div>
@@ -2101,6 +2138,160 @@ function openSelectedCaptureLightbox() {
   const idx = visibleItems.findIndex((c) => c.path === item.path);
   if (idx >= 0) {
     openCaptureLightbox(idx);
+  }
+}
+
+async function executeSegmentationRequest({ prompt, imagePath = null, highlightMode = "overlay", triggerBtn = null }) {
+  const cleanPrompt = (prompt || "").trim();
+  if (!cleanPrompt) {
+    alert("Please enter an object prompt (e.g., 'blood cell' or 'cell nucleus').");
+    return;
+  }
+
+  const messagesContainer = document.getElementById("chat-messages");
+  const loadingId = "seg-loading-" + Date.now();
+  if (messagesContainer) {
+    messagesContainer.insertAdjacentHTML("beforeend", `
+      <div id="${loadingId}" class="flex space-x-3 max-w-full">
+        <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="scan-search" class="w-4 h-4 text-teal-400 animate-pulse"></i>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-slate-300 flex items-center space-x-2">
+          <span class="w-2 h-2 bg-teal-400 rounded-full animate-bounce"></span>
+          <span>Segmenting <code class="font-mono text-teal-300">${escapeHtml(cleanPrompt)}</code> with SAM 3...</span>
+        </div>
+      </div>
+    `);
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    if (window.lucide) window.lucide.createIcons();
+  }
+
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const res = await fetch("/api/vision/segment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: cleanPrompt,
+        image_path: imagePath,
+        highlight_mode: highlightMode,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "Segmentation request failed");
+    }
+
+    const imgUrl = data.preview_url || `/api/captures/file?path=${encodeURIComponent(data.gallery_path || data.filename)}`;
+    const resultHtml = `
+      <div class="flex space-x-3 max-w-full">
+        <div class="w-8 h-8 rounded-lg bg-teal-500/20 border border-teal-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="scan-search" class="w-4 h-4 text-teal-400"></i>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] lg:max-w-2xl text-sm leading-relaxed shadow-sm min-w-0 overflow-hidden break-words">
+          <div class="flex items-center justify-between mb-1.5 gap-2">
+            <span class="font-medium text-teal-400 text-xs">SAM 3 Object Segmentation</span>
+            <span class="text-[10px] text-slate-500 font-mono">${escapeHtml(data.model_id || "facebook/sam3")} (${escapeHtml(data.device || "auto")})</span>
+          </div>
+          <p class="text-slate-200 mb-2">
+            Detected <strong>${data.count}</strong> instance(s) matching <code class="font-mono text-teal-300">${escapeHtml(data.prompt)}</code>.
+            Preview ready (not saved to captures yet).
+          </p>
+          <div class="rounded-xl overflow-hidden border border-slate-800 bg-black">
+            <div class="px-3 py-1.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+              <span class="font-mono text-slate-400 truncate">${escapeHtml(data.suggested_filename || data.preview_id)}</span>
+              <button type="button" onclick="saveSegmentedPreview('${escapeHtml(data.preview_id)}', this)" class="px-2.5 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-semibold transition shrink-0">
+                Save to Captures
+              </button>
+            </div>
+            <a href="${imgUrl}" target="_blank" rel="noopener" class="block">
+              <img src="${imgUrl}" alt="Segmented overlay" class="max-h-80 w-full object-contain mx-auto" />
+            </a>
+          </div>
+        </div>
+      </div>
+    `;
+    const loadingEl = document.getElementById(loadingId);
+    if (loadingEl) loadingEl.outerHTML = resultHtml;
+  } catch (err) {
+    const loadingEl = document.getElementById(loadingId);
+    if (loadingEl) {
+      loadingEl.outerHTML = `
+        <div class="flex space-x-3 max-w-full">
+          <div class="w-8 h-8 rounded-lg bg-rose-500/20 border border-rose-500/30 flex items-center justify-center shrink-0">
+            <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-400"></i>
+          </div>
+          <div class="bg-rose-950/50 border border-rose-800/80 text-rose-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm min-w-0 break-words">
+            Segmentation error: ${escapeHtml(err.message)}
+          </div>
+        </div>
+      `;
+    }
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
+    if (messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    if (window.lucide) window.lucide.createIcons();
+  }
+}
+
+async function runLiveSegmentation() {
+  const promptEl = document.getElementById("live-segment-prompt");
+  const modeEl = document.getElementById("live-segment-mode");
+  const btnEl = document.getElementById("btn-live-segment");
+  await executeSegmentationRequest({
+    prompt: promptEl ? promptEl.value : "blood cell",
+    imagePath: null,
+    highlightMode: modeEl ? modeEl.value : "overlay",
+    triggerBtn: btnEl,
+  });
+}
+
+async function runCaptureSegmentation() {
+  const item = getSelectedCaptureItem();
+  if (!item) return;
+  const defaultPrompt = (document.getElementById("live-segment-prompt")?.value || "blood cell").trim();
+  const prompt = window.prompt("Enter object or structure to segment (e.g., 'blood cell', 'cell nucleus'):", defaultPrompt);
+  if (!prompt) return;
+  const modeEl = document.getElementById("live-segment-mode");
+  await executeSegmentationRequest({
+    prompt,
+    imagePath: item.path,
+    highlightMode: modeEl ? modeEl.value : "overlay",
+  });
+}
+
+async function runLightboxSegmentation() {
+  await runCaptureSegmentation();
+}
+
+async function saveSegmentedPreview(previewId, btnEl) {
+  if (!previewId) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Saving...";
+  }
+  try {
+    const res = await fetch("/api/vision/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preview_id: previewId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "Failed to save segmented image");
+    }
+    if (btnEl) {
+      btnEl.textContent = `Saved (${data.filename})`;
+      btnEl.classList.remove("bg-teal-500", "hover:bg-teal-400", "text-slate-950");
+      btnEl.classList.add("bg-emerald-500/20", "border", "border-emerald-500/40", "text-emerald-300");
+    }
+    loadCapturedImages(false);
+  } catch (err) {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Save to Captures";
+    }
+    alert(`Save error: ${err.message}`);
   }
 }
 
