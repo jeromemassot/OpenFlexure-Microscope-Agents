@@ -257,196 +257,63 @@ class SegmentationEngine:
         cfg = self._active_settings()
         eff_threshold = float(threshold if threshold is not None else cfg.segmentation_threshold)
         eff_mask_threshold = float(mask_threshold if mask_threshold is not None else cfg.segmentation_mask_threshold)
+        if not (0.0 <= eff_threshold <= 1.0):
+            raise ValueError(f"Segmentation threshold must be between 0.0 and 1.0 (got {eff_threshold}).")
+        if not (0.0 <= eff_mask_threshold <= 1.0):
+            raise ValueError(f"Mask threshold must be between 0.0 and 1.0 (got {eff_mask_threshold}).")
         eff_mode: HighlightMode = highlight_mode if highlight_mode in ("overlay", "contours", "masks") else "overlay"
 
-        image = Image.open(BytesIO(image_bytes)).convert("RGB")
+        try:
+            image = Image.open(BytesIO(image_bytes)).convert("RGB")
+        except Exception as exc:
+            raise ValueError("Invalid or unreadable image bytes provided for segmentation.") from exc
         width, height = image.size
 
         model, processor, model_id, device = self._ensure_loaded()
-        inputs = processor(images=image, text=clean_prompt, return_tensors="pt")
-        if hasattr(inputs, "to"):
-            inputs = inputs.to(device)
-        else:
-            inputs = {k: (v.to(device) if hasattr(v, "to") else v) for k, v in inputs.items()}
-
-        with torch.no_grad():
-            outputs = model(**inputs)
-
-        original_sizes = inputs.get("original_sizes")
-        target_sizes = original_sizes.tolist() if hasattr(original_sizes, "tolist") else [[height, width]]
-        post = processor.post_process_instance_segmentation(
-            outputs,
+        post = self._run_single_pass(
+            model=model,
+            processor=processor,
+            device=device,
+            image=image,
+            prompt=clean_prompt,
             threshold=eff_threshold,
             mask_threshold=eff_mask_threshold,
-            target_sizes=target_sizes,
-        )[0]
+            torch_module=torch,
+        )
 
-        def _extract_candidates(post_dict: Dict[str, Any], offset_x: int = 0, offset_y: int = 0) -> List[Dict[str, Any]]:
-            raw_m = post_dict.get("masks", [])
-            raw_b = post_dict.get("boxes", [])
-            raw_s = post_dict.get("scores", [])
-            m_np = raw_m.detach().cpu().numpy() if hasattr(raw_m, "detach") else np.asarray(raw_m)
-            b_np = raw_b.detach().cpu().numpy() if hasattr(raw_b, "detach") else np.asarray(raw_b)
-            s_np = raw_s.detach().cpu().numpy() if hasattr(raw_s, "detach") else np.asarray(raw_s)
-            cands: List[Dict[str, Any]] = []
-            n_p = len(m_np) if m_np is not None else 0
-            for i in range(n_p):
-                mb = np.asarray(m_np[i]) > 0.5
-                area = int(mb.sum())
-                if area < 16:
-                    continue
-                sc = float(s_np[i]) if i < len(s_np) else 1.0
-                if i < len(b_np):
-                    x1, y1, x2, y2 = [float(v) for v in b_np[i][:4]]
-                else:
-                    ys_i, xs_i = np.where(mb)
-                    x1, y1, x2, y2 = float(xs_i.min()), float(ys_i.min()), float(xs_i.max()), float(ys_i.max())
-                cands.append({
-                    "mask": mb,
-                    "box": [x1 + offset_x, y1 + offset_y, x2 + offset_x, y2 + offset_y],
-                    "score": sc,
-                    "area": area,
-                    "offset": (offset_x, offset_y),
-                })
-            return cands
-
-        global_cands = _extract_candidates(post)
+        global_cands = self._extract_candidates(post, np_module=np)
         img_area = float(width * height)
         has_giant_cluster = any(c["area"] >= 0.20 * img_area for c in global_cands)
         needs_tiling = (len(global_cands) <= 3 and has_giant_cluster) or (len(global_cands) == 0)
 
-        all_cands: List[Dict[str, Any]] = []
         if needs_tiling and width >= 300 and height >= 300:
-            grid_x, grid_y = 3, 3
-            overlap = 0.20
-            step_x = width / (grid_x - (grid_x - 1) * overlap)
-            step_y = height / (grid_y - (grid_y - 1) * overlap)
-            tile_w = int(round(step_x))
-            tile_h = int(round(step_y))
-            stride_x = int(round(step_x * (1.0 - overlap)))
-            stride_y = int(round(step_y * (1.0 - overlap)))
-
-            for gy in range(grid_y):
-                for gx in range(grid_x):
-                    x0 = min(max(0, gx * stride_x), max(0, width - tile_w))
-                    y0 = min(max(0, gy * stride_y), max(0, height - tile_h))
-                    x1_t = min(width, x0 + tile_w)
-                    y1_t = min(height, y0 + tile_h)
-                    tile_img = image.crop((x0, y0, x1_t, y1_t))
-                    tw, th = tile_img.size
-                    t_inp = processor(images=tile_img, text=clean_prompt, return_tensors="pt")
-                    if hasattr(t_inp, "to"):
-                        t_inp = t_inp.to(device)
-                    else:
-                        t_inp = {k: (v.to(device) if hasattr(v, "to") else v) for k, v in t_inp.items()}
-                    with torch.no_grad():
-                        t_out = model(**t_inp)
-                    t_orig = t_inp.get("original_sizes")
-                    t_sizes = t_orig.tolist() if hasattr(t_orig, "tolist") else [[th, tw]]
-                    t_post = processor.post_process_instance_segmentation(
-                        t_out,
-                        threshold=eff_threshold,
-                        mask_threshold=eff_mask_threshold,
-                        target_sizes=t_sizes,
-                    )[0]
-                    tile_area = float(tw * th)
-                    for cand in _extract_candidates(t_post, offset_x=x0, offset_y=y0):
-                        # Drop giant cluster/background masks inside a tile
-                        if cand["area"] >= 0.25 * tile_area:
-                            continue
-                        all_cands.append(cand)
+            all_cands = self._run_tiled_pass(
+                model=model,
+                processor=processor,
+                device=device,
+                image=image,
+                prompt=clean_prompt,
+                threshold=eff_threshold,
+                mask_threshold=eff_mask_threshold,
+                torch_module=torch,
+                np_module=np,
+            )
         else:
             # Filter out giant background/cluster masks if smaller instances exist
             filtered_global = [c for c in global_cands if c["area"] < 0.45 * img_area]
             all_cands = filtered_global if filtered_global else global_cands
 
-        # Deduplicate overlapping detections across tiles via box IoU + containment suppression
-        all_cands.sort(key=lambda c: c["score"], reverse=True)
-        kept_cands: List[Dict[str, Any]] = []
-        for cand in all_cands:
-            bx1, by1, bx2, by2 = cand["box"]
-            b_area = max(1.0, (bx2 - bx1) * (by2 - by1))
-            duplicate = False
-            for kept in kept_cands:
-                kx1, ky1, kx2, ky2 = kept["box"]
-                ix1 = max(bx1, kx1)
-                iy1 = max(by1, ky1)
-                ix2 = min(bx2, kx2)
-                iy2 = min(by2, ky2)
-                if ix2 > ix1 and iy2 > iy1:
-                    inter = (ix2 - ix1) * (iy2 - iy1)
-                    k_area = max(1.0, (kx2 - kx1) * (ky2 - ky1))
-                    iou = inter / (b_area + k_area - inter)
-                    contain = inter / min(b_area, k_area)
-                    if iou > 0.45 or contain > 0.65:
-                        duplicate = True
-                        break
-            if not duplicate:
-                kept_cands.append(cand)
-
-        base_arr = np.asarray(image, dtype=np.float32).copy()
-        instances: List[SegmentationInstance] = []
-        centroids_to_label: List[Tuple[int, float, float, Tuple[int, int, int]]] = []
-
-        for cand in kept_cands:
-            local_mask = cand["mask"]
-            ox, oy = cand["offset"]
-            mh, mw = local_mask.shape
-            full_mask = np.zeros((height, width), dtype=bool)
-            full_mask[oy : oy + mh, ox : ox + mw] = local_mask
-            area_px = int(full_mask.sum())
-            if area_px == 0:
-                continue
-
-            inst_id = len(instances) + 1
-            score_val = cand["score"]
-            bx = [round(float(v), 1) for v in cand["box"]]
-            ys, xs = np.where(full_mask)
-            cx = round(float(xs.mean()), 1)
-            cy = round(float(ys.mean()), 1)
-
-            instances.append(
-                SegmentationInstance(
-                    id=inst_id,
-                    score=round(score_val, 4),
-                    bbox_xyxy=bx,
-                    area_px=area_px,
-                    centroid_xy=[cx, cy],
-                )
-            )
-
-            color = _INSTANCE_PALETTE[(inst_id - 1) % len(_INSTANCE_PALETTE)]
-            color_arr = np.asarray(color, dtype=np.float32)
-
-            if eff_mode in ("overlay", "masks"):
-                alpha = 0.35 if eff_mode == "overlay" else 0.50
-                base_arr[full_mask] = (1.0 - alpha) * base_arr[full_mask] + alpha * color_arr
-
-            if eff_mode in ("overlay", "contours"):
-                contour = _compute_mask_contour(full_mask, np)
-                base_arr[contour] = color_arr
-
-            centroids_to_label.append((inst_id, cx, cy, color))
-
-        annotated_img = Image.fromarray(np.clip(base_arr, 0, 255).astype(np.uint8))
-        draw = ImageDraw.Draw(annotated_img)
-        font = ImageFont.load_default()
-
-        if len(centroids_to_label) <= 50:
-            for inst_id, cx, cy, color in centroids_to_label:
-                label = f"#{inst_id}"
-                tx = max(4, min(width - 28, int(cx) - 8))
-                ty = max(4, min(height - 16, int(cy) - 6))
-                draw.rectangle([tx - 2, ty - 1, tx + 8 * len(label) + 2, ty + 12], fill=(15, 23, 42))
-                draw.text((tx, ty), label, fill=color, font=font)
-        else:
-            # For dense fields (>50 objects), draw crisp centroid dots + a top-left count badge
-            for _, cx, cy, color in centroids_to_label:
-                ix, iy = int(cx), int(cy)
-                draw.ellipse([ix - 2, iy - 2, ix + 2, iy + 2], fill=color)
-            badge = f"{clean_prompt}: {len(instances)}"
-            draw.rectangle([8, 8, 16 + 7 * len(badge), 26], fill=(15, 23, 42))
-            draw.text((12, 11), badge, fill=(45, 212, 191), font=font)
+        kept_cands = self._deduplicate_candidates(all_cands)
+        annotated_img, instances = self._render_annotated_image(
+            image=image,
+            kept_cands=kept_cands,
+            prompt=clean_prompt,
+            highlight_mode=eff_mode,
+            np_module=np,
+            image_cls=Image,
+            draw_cls=ImageDraw,
+            font_cls=ImageFont,
+        )
 
         buf = BytesIO()
         annotated_img.save(buf, format="JPEG", quality=92)
@@ -480,6 +347,210 @@ class SegmentationEngine:
             suggested_filename=suggested_filename,
             tags=tags,
         )
+
+    @staticmethod
+    def _run_single_pass(
+        model: Any,
+        processor: Any,
+        device: str,
+        image: Any,
+        prompt: str,
+        threshold: float,
+        mask_threshold: float,
+        torch_module: Any,
+    ) -> Dict[str, Any]:
+        """Run a single SAM 3 forward pass and post-process instance masks."""
+        width, height = image.size
+        inputs = processor(images=image, text=prompt, return_tensors="pt")
+        if hasattr(inputs, "to"):
+            inputs = inputs.to(device)
+        else:
+            inputs = {k: (v.to(device) if hasattr(v, "to") else v) for k, v in inputs.items()}
+
+        with torch_module.no_grad():
+            outputs = model(**inputs)
+
+        original_sizes = inputs.get("original_sizes")
+        target_sizes = original_sizes.tolist() if hasattr(original_sizes, "tolist") else [[height, width]]
+        return processor.post_process_instance_segmentation(
+            outputs,
+            threshold=threshold,
+            mask_threshold=mask_threshold,
+            target_sizes=target_sizes,
+        )[0]
+
+    @staticmethod
+    def _extract_candidates(
+        post_dict: Dict[str, Any],
+        np_module: Any,
+        offset_x: int = 0,
+        offset_y: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """Convert SAM 3 post-processed tensors into normalized candidate dicts."""
+        raw_m = post_dict.get("masks", [])
+        raw_b = post_dict.get("boxes", [])
+        raw_s = post_dict.get("scores", [])
+        m_np = raw_m.detach().cpu().numpy() if hasattr(raw_m, "detach") else np_module.asarray(raw_m)
+        b_np = raw_b.detach().cpu().numpy() if hasattr(raw_b, "detach") else np_module.asarray(raw_b)
+        s_np = raw_s.detach().cpu().numpy() if hasattr(raw_s, "detach") else np_module.asarray(raw_s)
+        cands: List[Dict[str, Any]] = []
+        n_p = len(m_np) if m_np is not None else 0
+        for i in range(n_p):
+            mb = np_module.asarray(m_np[i]) > 0.5
+            area = int(mb.sum())
+            if area < 16:
+                continue
+            sc = float(s_np[i]) if i < len(s_np) else 1.0
+            if i < len(b_np):
+                x1, y1, x2, y2 = [float(v) for v in b_np[i][:4]]
+            else:
+                ys_i, xs_i = np_module.where(mb)
+                x1, y1, x2, y2 = float(xs_i.min()), float(ys_i.min()), float(xs_i.max()), float(ys_i.max())
+            cands.append({
+                "mask": mb,
+                "box": [x1 + offset_x, y1 + offset_y, x2 + offset_x, y2 + offset_y],
+                "score": sc,
+                "area": area,
+                "offset": (offset_x, offset_y),
+            })
+        return cands
+
+    def _run_tiled_pass(
+        self,
+        model: Any,
+        processor: Any,
+        device: str,
+        image: Any,
+        prompt: str,
+        threshold: float,
+        mask_threshold: float,
+        torch_module: Any,
+        np_module: Any,
+    ) -> List[Dict[str, Any]]:
+        """Run 3x3 overlapping tiled inference for dense microscopy fields."""
+        width, height = image.size
+        grid_x, grid_y, overlap = 3, 3, 0.20
+        step_x = width / (grid_x - (grid_x - 1) * overlap)
+        step_y = height / (grid_y - (grid_y - 1) * overlap)
+        tile_w, tile_h = int(round(step_x)), int(round(step_y))
+        stride_x = int(round(step_x * (1.0 - overlap)))
+        stride_y = int(round(step_y * (1.0 - overlap)))
+
+        all_cands: List[Dict[str, Any]] = []
+        for gy in range(grid_y):
+            for gx in range(grid_x):
+                x0 = min(max(0, gx * stride_x), max(0, width - tile_w))
+                y0 = min(max(0, gy * stride_y), max(0, height - tile_h))
+                tile_img = image.crop((x0, y0, min(width, x0 + tile_w), min(height, y0 + tile_h)))
+                tw, th = tile_img.size
+                t_post = self._run_single_pass(
+                    model=model,
+                    processor=processor,
+                    device=device,
+                    image=tile_img,
+                    prompt=prompt,
+                    threshold=threshold,
+                    mask_threshold=mask_threshold,
+                    torch_module=torch_module,
+                )
+                tile_area = float(tw * th)
+                for cand in self._extract_candidates(t_post, np_module=np_module, offset_x=x0, offset_y=y0):
+                    if cand["area"] < 0.25 * tile_area:
+                        all_cands.append(cand)
+        return all_cands
+
+    @staticmethod
+    def _deduplicate_candidates(all_cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Suppress overlapping detections across tile borders via box IoU and containment."""
+        all_cands.sort(key=lambda c: c["score"], reverse=True)
+        kept_cands: List[Dict[str, Any]] = []
+        for cand in all_cands:
+            bx1, by1, bx2, by2 = cand["box"]
+            b_area = max(1.0, (bx2 - bx1) * (by2 - by1))
+            duplicate = False
+            for kept in kept_cands:
+                kx1, ky1, kx2, ky2 = kept["box"]
+                ix1, iy1 = max(bx1, kx1), max(by1, ky1)
+                ix2, iy2 = min(bx2, kx2), min(by2, ky2)
+                if ix2 > ix1 and iy2 > iy1:
+                    inter = (ix2 - ix1) * (iy2 - iy1)
+                    k_area = max(1.0, (kx2 - kx1) * (ky2 - ky1))
+                    if inter / (b_area + k_area - inter) > 0.45 or inter / min(b_area, k_area) > 0.65:
+                        duplicate = True
+                        break
+            if not duplicate:
+                kept_cands.append(cand)
+        return kept_cands
+
+    @staticmethod
+    def _render_annotated_image(
+        image: Any,
+        kept_cands: List[Dict[str, Any]],
+        prompt: str,
+        highlight_mode: HighlightMode,
+        np_module: Any,
+        image_cls: Any,
+        draw_cls: Any,
+        font_cls: Any,
+    ) -> Tuple[Any, List[SegmentationInstance]]:
+        """Composite colored masks, contours, and instance labels onto the source image."""
+        width, height = image.size
+        base_arr = np_module.asarray(image, dtype=np_module.float32).copy()
+        instances: List[SegmentationInstance] = []
+        centroids_to_label: List[Tuple[int, float, float, Tuple[int, int, int]]] = []
+
+        for cand in kept_cands:
+            local_mask = cand["mask"]
+            ox, oy = cand["offset"]
+            mh, mw = local_mask.shape
+            full_mask = np_module.zeros((height, width), dtype=bool)
+            full_mask[oy : oy + mh, ox : ox + mw] = local_mask
+            area_px = int(full_mask.sum())
+            if area_px == 0:
+                continue
+
+            inst_id = len(instances) + 1
+            ys, xs = np_module.where(full_mask)
+            cx, cy = round(float(xs.mean()), 1), round(float(ys.mean()), 1)
+            instances.append(
+                SegmentationInstance(
+                    id=inst_id,
+                    score=round(cand["score"], 4),
+                    bbox_xyxy=[round(float(v), 1) for v in cand["box"]],
+                    area_px=area_px,
+                    centroid_xy=[cx, cy],
+                )
+            )
+
+            color = _INSTANCE_PALETTE[(inst_id - 1) % len(_INSTANCE_PALETTE)]
+            color_arr = np_module.asarray(color, dtype=np_module.float32)
+            if highlight_mode in ("overlay", "masks"):
+                alpha = 0.35 if highlight_mode == "overlay" else 0.50
+                base_arr[full_mask] = (1.0 - alpha) * base_arr[full_mask] + alpha * color_arr
+            if highlight_mode in ("overlay", "contours"):
+                base_arr[_compute_mask_contour(full_mask, np_module)] = color_arr
+            centroids_to_label.append((inst_id, cx, cy, color))
+
+        annotated_img = image_cls.fromarray(np_module.clip(base_arr, 0, 255).astype(np_module.uint8))
+        draw = draw_cls.Draw(annotated_img)
+        font = font_cls.load_default()
+
+        if len(centroids_to_label) <= 50:
+            for inst_id, cx, cy, color in centroids_to_label:
+                label = f"#{inst_id}"
+                tx = max(4, min(width - 28, int(cx) - 8))
+                ty = max(4, min(height - 16, int(cy) - 6))
+                draw.rectangle([tx - 2, ty - 1, tx + 8 * len(label) + 2, ty + 12], fill=(15, 23, 42))
+                draw.text((tx, ty), label, fill=color, font=font)
+        else:
+            for _, cx, cy, color in centroids_to_label:
+                ix, iy = int(cx), int(cy)
+                draw.ellipse([ix - 2, iy - 2, ix + 2, iy + 2], fill=color)
+            badge = f"{prompt}: {len(instances)}"
+            draw.rectangle([8, 8, 16 + 7 * len(badge), 26], fill=(15, 23, 42))
+            draw.text((12, 11), badge, fill=(45, 212, 191), font=font)
+
+        return annotated_img, instances
 
     async def segment_bytes(
         self,
