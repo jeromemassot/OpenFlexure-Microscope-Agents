@@ -1258,7 +1258,7 @@ async function handleChatSubmit(e) {
           ? `<span class="px-2 py-0.5 rounded-full bg-teal-500/20 border border-teal-500/40 text-teal-300 text-[10px] font-mono">${tc.response.count} detected (${escapeHtml(tc.response.prompt || "object")})</span>`
           : "";
         const saveBtn = (tc.response.preview_id && !tc.response.saved_locally)
-          ? `<button type="button" onclick="saveSegmentedPreview('${escapeHtml(tc.response.preview_id)}', this)" class="px-2.5 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-semibold transition shrink-0">Save to Captures</button>`
+          ? `<button type="button" data-preview-id="${escapeHtml(tc.response.preview_id)}" onclick="saveSegmentedPreview(this.dataset.previewId, this)" class="px-2.5 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-semibold transition shrink-0">Save to Captures</button>`
           : "";
         const labelText = tc.response.filename || tc.response.suggested_filename || gPath || "Segmented Preview";
         imageCards.push(`
@@ -2200,7 +2200,7 @@ async function executeSegmentationRequest({ prompt, imagePath = null, highlightM
           <div class="rounded-xl overflow-hidden border border-slate-800 bg-black">
             <div class="px-3 py-1.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px]">
               <span class="font-mono text-slate-400 truncate">${escapeHtml(data.suggested_filename || data.preview_id)}</span>
-              <button type="button" onclick="saveSegmentedPreview('${escapeHtml(data.preview_id)}', this)" class="px-2.5 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-semibold transition shrink-0">
+              <button type="button" data-preview-id="${escapeHtml(data.preview_id)}" onclick="saveSegmentedPreview(this.dataset.previewId, this)" class="px-2.5 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-semibold transition shrink-0">
                 Save to Captures
               </button>
             </div>

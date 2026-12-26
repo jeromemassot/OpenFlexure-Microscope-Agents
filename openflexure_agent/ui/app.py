@@ -3,6 +3,7 @@
 import asyncio
 import mimetypes
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
@@ -212,6 +213,11 @@ async def update_env_settings(req: EnvUpdateRequest):
         LOCAL_LLM_BASE_URL=(req.local_llm_base_url or "http://127.0.0.1:1234").strip(),
         LOCAL_LLM_MODEL=req.local_llm_model.strip() if (req.local_llm_model and req.local_llm_model.strip()) else None,
         DEFAULT_GEMINI_MODEL=normalize_gemini_model(req.default_gemini_model),
+        SEGMENTATION_MODEL_ID=existing.segmentation_model_id,
+        SEGMENTATION_DEVICE=existing.segmentation_device,
+        SEGMENTATION_THRESHOLD=existing.segmentation_threshold,
+        SEGMENTATION_MASK_THRESHOLD=existing.segmentation_mask_threshold,
+        HF_TOKEN=existing.hf_token,
     )
     s.save_to_env_file()
     _cached_runners.clear()
@@ -777,9 +783,14 @@ async def segment_image_endpoint(req: SegmentationRequest):
         await client.aclose()
 
 
+_PREVIEW_ID_RE = re.compile(r"^seg_[0-9a-f]{12}$")
+
+
 @app.get("/api/vision/preview/{preview_id}")
 async def get_segmentation_preview(preview_id: str):
     """Serve an unsaved in-memory segmentation overlay JPEG preview."""
+    if not _PREVIEW_ID_RE.match(preview_id):
+        raise HTTPException(status_code=400, detail="Invalid segmentation preview ID format.")
     from openflexure_agent.vision.segmentation import get_preview_bytes
 
     img_bytes = get_preview_bytes(preview_id)
@@ -791,6 +802,8 @@ async def get_segmentation_preview(preview_id: str):
 @app.post("/api/vision/save")
 async def save_segmentation_preview(req: SegmentationSaveRequest):
     """Persist an in-memory segmentation preview to the configured capture directory."""
+    if not _PREVIEW_ID_RE.match(req.preview_id):
+        raise HTTPException(status_code=400, detail="Invalid segmentation preview ID format.")
     from openflexure_agent.vision.segmentation import save_preview_to_captures
 
     save_dir = resolve_capture_dir(create=True)
