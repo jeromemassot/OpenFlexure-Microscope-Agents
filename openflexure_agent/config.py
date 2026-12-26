@@ -155,6 +155,37 @@ class Settings(BaseSettings):
         description="Whether to also retain captured images on the local microscope hardware storage (SD card)",
     )
 
+    # --- Object Segmentation (SAM 3) ---
+    segmentation_model_id: str = Field(
+        default="facebook/sam3",
+        alias="SEGMENTATION_MODEL_ID",
+        description="Hugging Face model ID for promptable object segmentation (default: facebook/sam3)",
+    )
+
+    segmentation_device: str = Field(
+        default="auto",
+        alias="SEGMENTATION_DEVICE",
+        description="Device for segmentation inference ('auto', 'cuda', or 'cpu')",
+    )
+
+    segmentation_threshold: float = Field(
+        default=0.25,
+        alias="SEGMENTATION_THRESHOLD",
+        description="Detection confidence score threshold for segmentation instances",
+    )
+
+    segmentation_mask_threshold: float = Field(
+        default=0.5,
+        alias="SEGMENTATION_MASK_THRESHOLD",
+        description="Binary mask probability threshold for segmentation masks",
+    )
+
+    hf_token: Optional[str] = Field(
+        default=None,
+        alias="HF_TOKEN",
+        description="Hugging Face access token for gated segmentation models such as facebook/sam3",
+    )
+
     @field_validator(
         "base_url",
         "google_api_key",
@@ -165,6 +196,9 @@ class Settings(BaseSettings):
         "local_llm_model",
         "default_gemini_model",
         "default_capture_dir",
+        "segmentation_model_id",
+        "segmentation_device",
+        "hf_token",
         mode="before",
     )
     @classmethod
@@ -207,6 +241,13 @@ class Settings(BaseSettings):
             "# --- Default Model ---",
             f"DEFAULT_GEMINI_MODEL={_sanitize_env_value(self.default_gemini_model) or 'gemini-4-hydrogen'}",
             "",
+            "# --- Object Segmentation (SAM 3) ---",
+            f"SEGMENTATION_MODEL_ID={_sanitize_env_value(self.segmentation_model_id) or 'facebook/sam3'}",
+            f"SEGMENTATION_DEVICE={_sanitize_env_value(self.segmentation_device) or 'auto'}",
+            f"SEGMENTATION_THRESHOLD={self.segmentation_threshold}",
+            f"SEGMENTATION_MASK_THRESHOLD={self.segmentation_mask_threshold}",
+            f"HF_TOKEN={_sanitize_env_value(self.hf_token)}",
+            "",
         ]
 
         with open(filepath, "w", encoding="utf-8") as f:
@@ -244,6 +285,14 @@ class Settings(BaseSettings):
         elif "LOCAL_LLM_MODEL" in os.environ:
             del os.environ["LOCAL_LLM_MODEL"]
         os.environ["DEFAULT_GEMINI_MODEL"] = self.default_gemini_model
+        os.environ["SEGMENTATION_MODEL_ID"] = self.segmentation_model_id
+        os.environ["SEGMENTATION_DEVICE"] = self.segmentation_device
+        os.environ["SEGMENTATION_THRESHOLD"] = str(self.segmentation_threshold)
+        os.environ["SEGMENTATION_MASK_THRESHOLD"] = str(self.segmentation_mask_threshold)
+        if self.hf_token:
+            os.environ["HF_TOKEN"] = self.hf_token
+        elif "HF_TOKEN" in os.environ:
+            del os.environ["HF_TOKEN"]
 
         # Invalidate cache and update tracked .env mtime
         global _last_env_mtime
@@ -267,6 +316,8 @@ def _get_cached_settings() -> Settings:
             os.environ["GOOGLE_CLOUD_PROJECT"] = settings.google_cloud_project
         if settings.google_cloud_location:
             os.environ["GOOGLE_CLOUD_LOCATION"] = settings.google_cloud_location
+    if settings.hf_token:
+        os.environ["HF_TOKEN"] = settings.hf_token
     return settings
 
 

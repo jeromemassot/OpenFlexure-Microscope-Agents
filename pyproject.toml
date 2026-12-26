@@ -29,6 +29,14 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "ruff>=0.6.0",
 ]
+vision = [
+    "torch>=2.5.0",
+    "torchvision>=0.20.0",
+    "transformers>=4.50.0",
+    "accelerate>=1.0.0",
+    "pillow>=10.4.0",
+    "numpy>=1.26.0",
+]
 
 [project.scripts]
 openflexure-mcp = "openflexure_agent.cli:run_mcp"
