@@ -10,12 +10,22 @@ import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 import httpx
-from google.adk.models._capabilities import LlmCapabilities
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from pydantic import Field
+
+try:
+    from google.adk.models._capabilities import LlmCapabilities
+except ImportError:  # pragma: no cover - fallback for older google-adk on Python 3.10
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True)
+    class LlmCapabilities:  # type: ignore[no-redef]
+        """Fallback stub for older google-adk versions without _capabilities."""
+
+        output_schema_and_tools: bool = False
 
 logger = logging.getLogger(__name__)
 
