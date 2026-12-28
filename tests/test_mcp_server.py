@@ -32,36 +32,46 @@ async def test_mcp_tools_listing(mcp_server_instance):
     assert "inspect_microscope_field" in tool_names
 
 
+def _extract_mcp_content(res):
+    """Support both mcp v2 CallToolResult (.is_error, .content) and mcp v1 (content_list, structured) tuple."""
+    if hasattr(res, "is_error"):
+        assert not res.is_error
+        return res.content
+    if isinstance(res, tuple):
+        return res[0]
+    return res
+
+
 @pytest.mark.asyncio
 async def test_mcp_move_and_zero_tool(mcp_server_instance):
     # Move
     res = await mcp_server_instance.call_tool("move_stage", {"x": 200, "y": 300, "z": 40})
-    assert not res.is_error
-    assert "x=200, y=300, z=40" in res.content[0].text
+    content = _extract_mcp_content(res)
+    assert "x=200, y=300, z=40" in content[0].text
 
     # Position
     pos_res = await mcp_server_instance.call_tool("get_stage_position", {})
-    assert not pos_res.is_error
+    _extract_mcp_content(pos_res)
 
     # Zero
     zero_res = await mcp_server_instance.call_tool("zero_stage", {})
-    assert not zero_res.is_error
-    assert "zeroed to (0, 0, 0)" in zero_res.content[0].text
+    zero_content = _extract_mcp_content(zero_res)
+    assert "zeroed to (0, 0, 0)" in zero_content[0].text
 
 
 @pytest.mark.asyncio
 async def test_mcp_capture_and_autofocus(mcp_server_instance):
     # Autofocus
     af_res = await mcp_server_instance.call_tool("run_autofocus", {"dz": 50})
-    assert not af_res.is_error
+    _extract_mcp_content(af_res)
 
     # Capture
     cap_res = await mcp_server_instance.call_tool("capture_image", {"filename": "mcp_test"})
-    assert not cap_res.is_error
+    _extract_mcp_content(cap_res)
 
     # List
     list_res = await mcp_server_instance.call_tool("list_captures", {})
-    assert not list_res.is_error
+    _extract_mcp_content(list_res)
 
 
 @pytest.mark.asyncio
