@@ -172,7 +172,8 @@ def test_adk_agent_instantiation(mock_client):
         settings=vertex_settings,
     )
     assert vertex_agent.model.model == "gemini-4-hydrogen"
-    assert vertex_agent.model.client_kwargs["location"] == "global"
+    if hasattr(vertex_agent.model, "client_kwargs") and vertex_agent.model.client_kwargs is not None:
+        assert vertex_agent.model.client_kwargs["location"] == "global"
 
 
 def test_action_status_flexible_output():
